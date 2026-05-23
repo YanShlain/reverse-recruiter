@@ -4,6 +4,96 @@ from typing import Any
 from backend.domain.entities import Job, ProfileSnapshot
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
 
+_UI_LINE_PREFIXES = (
+    "Apply",
+    "Save",
+    "Share",
+    "Use AI",
+    "Show match",
+    "Tailor my",
+    "Help me",
+    "Retry Premium",
+    "Promoted",
+    "Viewed",
+    "Be an early",
+    "Responses managed",
+    "Set alert",
+    "Jump to",
+    "Are these results",
+    "Your feedback",
+)
+_WORKPLACE_TYPES = ("Remote", "Hybrid", "On-site", "Onsite")
+
+
+def _meaningful_lines(text: str) -> list[str]:
+    lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if any(stripped.startswith(prefix) for prefix in _UI_LINE_PREFIXES):
+            continue
+        lines.append(stripped)
+    return lines
+
+
+def _parse_job_posting_section(text: str) -> dict[str, Any]:
+    """Parse linkedin-scraper MCP job_posting section text into job fields."""
+    lines = _meaningful_lines(text)
+    if not lines:
+        return {}
+
+    company = lines[0]
+    position = ""
+    location = ""
+    published = ""
+    applicant_count: str | None = None
+    work_parts: list[str] = []
+    easy_apply = "easy apply" in text.lower()
+
+    idx = 1
+    if idx < len(lines) and "·" not in lines[idx] and lines[idx] not in _WORKPLACE_TYPES + ("Full-time", "Part-time", "Contract"):
+        position = lines[idx]
+        idx += 1
+
+    for line in lines[idx:]:
+        if line in _WORKPLACE_TYPES:
+            work_parts.append(line)
+            continue
+        if line in ("Full-time", "Part-time", "Contract", "Internship", "Temporary"):
+            work_parts.append(line)
+            continue
+        if "·" in line:
+            parts = [p.strip() for p in line.split("·")]
+            if parts and not location:
+                location = parts[0]
+            for part in parts[1:]:
+                lower = part.lower()
+                if "ago" in lower or "hour" in lower or "day" in lower or "week" in lower:
+                    published = part
+                elif "applicant" in lower or "clicked apply" in lower:
+                    applicant_count = part
+            continue
+        if line.startswith("About the job"):
+            break
+
+    description = ""
+    if "About the job" in text:
+        description = text.split("About the job", 1)[-1].strip()
+        if description.lower().startswith("\n"):
+            description = description.lstrip()
+
+    return {
+        "company": company,
+        "title": position,
+        "location": location,
+        "published": published,
+        "applicant_count": applicant_count,
+        "work_type": ", ".join(work_parts),
+        "description": description,
+        "easy_apply": easy_apply,
+    }
+
 
 def _profile_from_raw(raw: dict[str, Any]) -> ProfileSnapshot:
     skills: list[str] = []
@@ -31,20 +121,47 @@ def _profile_from_raw(raw: dict[str, Any]) -> ProfileSnapshot:
 
 
 def _job_from_raw(job_id: str, raw: dict[str, Any]) -> Job:
-    salary = raw.get("salary") or raw.get("salary_range")
-    applicants = raw.get("applicant_count") or raw.get("applicants")
+    parsed: dict[str, Any] = {}
+    sections = raw.get("sections")
+    if isinstance(sections, dict):
+        posting = sections.get("job_posting")
+        if isinstance(posting, str) and posting.strip():
+            parsed = _parse_job_posting_section(posting)
+
+    salary = raw.get("salary") or raw.get("salary_range") or parsed.get("salary")
+    applicants = (
+        raw.get("applicant_count")
+        or raw.get("applicants")
+        or parsed.get("applicant_count")
+    )
+    url = str(
+        raw.get("url")
+        or raw.get("job_url")
+        or f"https://www.linkedin.com/jobs/view/{job_id}"
+    )
+    if "/jobs/view/" not in url:
+        url = f"https://www.linkedin.com/jobs/view/{job_id}/"
+
     return Job(
         job_id=job_id,
-        company=str(raw.get("company") or raw.get("company_name") or ""),
-        position=str(raw.get("title") or raw.get("position") or ""),
-        published=str(raw.get("posted") or raw.get("published") or raw.get("date_posted") or ""),
+        company=str(raw.get("company") or raw.get("company_name") or parsed.get("company") or ""),
+        position=str(raw.get("title") or raw.get("position") or parsed.get("title") or ""),
+        published=str(
+            raw.get("posted")
+            or raw.get("published")
+            or raw.get("date_posted")
+            or parsed.get("published")
+            or ""
+        ),
         applicant_count=str(applicants) if applicants is not None else None,
-        location=str(raw.get("location") or ""),
-        work_type=str(raw.get("work_type") or raw.get("workplace_type") or ""),
+        location=str(raw.get("location") or parsed.get("location") or ""),
+        work_type=str(
+            raw.get("work_type") or raw.get("workplace_type") or parsed.get("work_type") or ""
+        ),
         salary=str(salary) if salary else None,
-        url=str(raw.get("url") or raw.get("job_url") or f"https://www.linkedin.com/jobs/view/{job_id}"),
-        description=str(raw.get("description") or ""),
-        easy_apply=bool(raw.get("easy_apply")),
+        url=url,
+        description=str(raw.get("description") or parsed.get("description") or ""),
+        easy_apply=bool(raw.get("easy_apply") or parsed.get("easy_apply")),
         already_applied=raw.get("already_applied") if "already_applied" in raw else None,
     )
 

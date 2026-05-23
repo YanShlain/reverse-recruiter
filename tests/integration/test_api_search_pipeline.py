@@ -37,4 +37,6 @@ def test_search_settings(client):
 def test_session_ensure(client):
     resp = client.post("/api/v1/session/ensure")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    body = resp.json()
+    assert body["headline"]
+    assert body["skills"]
