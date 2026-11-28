@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any
 
 from backend.domain.entities import Job, ProfileSnapshot
@@ -95,7 +96,77 @@ def _parse_job_posting_section(text: str) -> dict[str, Any]:
     }
 
 
+_DATE_RANGE_RE = re.compile(
+    r"^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )?\d{4}\s*[-–]"
+)
+# Lines under each skill that describe where it was used/endorsed, not the skill itself.
+_SKILL_CONTEXT_RE = re.compile(
+    r" at |\bexperiences?\b|endorse|^Passed |^Show all|^See |^\+?\d+ ", re.IGNORECASE
+)
+_SKILLS_END_MARKERS = (
+    "Who your viewers also viewed",
+    "People also viewed",
+    "People you may know",
+    "You might like",
+    "Private to you",
+)
+
+
+def _blocks(text: str) -> list[str]:
+    """Split section text on blank lines into stripped, non-empty blocks."""
+    return [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+
+
+def _parse_main_profile_section(text: str) -> dict[str, Any]:
+    """Top card text: name, headline, location, then UI noise and 'Open to work' details."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    headline = lines[1] if len(lines) > 1 else ""
+    location = lines[2] if len(lines) > 2 and lines[2] != "·" else ""
+
+    work_types: list[str] = []
+    for i, line in enumerate(lines):
+        if not line.startswith("Open to work"):
+            continue
+        # Next "<location> | On-site · Hybrid" line holds the preferred workplace types.
+        for follow in lines[i + 1 : i + 4]:
+            if "|" in follow:
+                for part in follow.split("|", 1)[1].split("·"):
+                    wt = part.strip()
+                    if wt in _WORKPLACE_TYPES:
+                        work_types.append("on-site" if wt == "Onsite" else wt.lower())
+                break
+        break
+    return {"headline": headline, "location": location, "preferred_work_types": work_types}
+
+
+def _parse_experience_section(text: str) -> list[str]:
+    """A title is the line two lines above a date range ('Sep 2024 - Present', '2005 – 2011')."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    titles: list[str] = []
+    for i in range(len(lines) - 2):
+        if _DATE_RANGE_RE.match(lines[i + 2]) and not _DATE_RANGE_RE.match(lines[i]):
+            titles.append(lines[i])
+    return titles
+
+
+def _parse_skills_section(text: str) -> list[str]:
+    """Skills are single-line blocks; the 'Skills' header, filter tabs and context lines are skipped."""
+    skills: list[str] = []
+    for block in _blocks(text):
+        if block.startswith(_SKILLS_END_MARKERS):
+            break  # LinkedIn sidebar (people suggestions) appended after the skills list
+        if "\n" in block or block == "Skills" or _SKILL_CONTEXT_RE.search(block):
+            continue
+        if block not in skills:
+            skills.append(block)
+    return skills
+
+
 def _profile_from_raw(raw: dict[str, Any]) -> ProfileSnapshot:
+    sections = raw.get("sections")
+    if isinstance(sections, dict) and not raw.get("headline"):
+        return _profile_from_sections(raw, sections)
+
     skills: list[str] = []
     experience_titles: list[str] = []
     if isinstance(raw.get("skills"), list):
@@ -116,6 +187,24 @@ def _profile_from_raw(raw: dict[str, Any]) -> ProfileSnapshot:
         skills=skills,
         experience_titles=experience_titles,
         preferred_work_types=[],
+        raw=raw,
+    )
+
+
+def _profile_from_sections(raw: dict[str, Any], sections: dict[str, Any]) -> ProfileSnapshot:
+    """Build a profile from linkedin-scraper MCP's per-section page text."""
+
+    def text(key: str) -> str:
+        value = sections.get(key)
+        return value if isinstance(value, str) else ""
+
+    main = _parse_main_profile_section(text("main_profile"))
+    return ProfileSnapshot(
+        headline=main["headline"],
+        location=main["location"],
+        skills=_parse_skills_section(text("skills")),
+        experience_titles=_parse_experience_section(text("experience")),
+        preferred_work_types=main["preferred_work_types"],
         raw=raw,
     )
 

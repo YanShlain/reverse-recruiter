@@ -68,33 +68,13 @@ class McpHttpClient:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            if not self._session_id:
-                await self._initialize(client)
-            headers = {
-                "Accept": "application/json, text/event-stream",
-                "Content-Type": "application/json",
-            }
-            if self._session_id:
-                headers["mcp-session-id"] = self._session_id
-            logger.info(
-                "MCP tools/call url=%s tool=%s args_keys=%s",
-                self._base_url,
-                name,
-                sorted(arguments.keys()),
-            )
-            try:
-                resp = await client.post(
-                    self._base_url,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": str(uuid.uuid4()),
-                        "method": "tools/call",
-                        "params": {"name": name, "arguments": arguments},
-                    },
-                    headers=headers,
-                )
-            except httpx.RequestError as exc:
-                raise _transport_error(exc, self._base_url) from exc
+            resp = await self._post_tool_call(client, name, arguments)
+            if resp.status_code == 404 and self._session_id:
+                # Per MCP spec, 404 on a session id means the server dropped the
+                # session (e.g. MCP restarted). Re-initialize once and retry.
+                logger.warning("MCP session %s expired; re-initializing", self._session_id)
+                self._session_id = None
+                resp = await self._post_tool_call(client, name, arguments)
             logger.info("MCP tools/call tool=%s status=%s", name, resp.status_code)
             if resp.status_code >= 400:
                 logger.error(
@@ -105,6 +85,37 @@ class McpHttpClient:
                 )
                 raise McpClientError(f"MCP tool call failed: {resp.status_code}")
             return _parse_mcp_response(resp)
+
+    async def _post_tool_call(
+        self, client: httpx.AsyncClient, name: str, arguments: dict[str, Any]
+    ) -> httpx.Response:
+        if not self._session_id:
+            await self._initialize(client)
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        if self._session_id:
+            headers["mcp-session-id"] = self._session_id
+        logger.info(
+            "MCP tools/call url=%s tool=%s args_keys=%s",
+            self._base_url,
+            name,
+            sorted(arguments.keys()),
+        )
+        try:
+            return await client.post(
+                self._base_url,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": str(uuid.uuid4()),
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                },
+                headers=headers,
+            )
+        except httpx.RequestError as exc:
+            raise _transport_error(exc, self._base_url) from exc
 
     async def ping(self) -> bool:
         try:
@@ -123,19 +134,7 @@ def _parse_mcp_response(resp: httpx.Response) -> Any:
     if "error" in data:
         err = data["error"]
         raise McpClientError(err.get("message", "MCP error"), code=str(err.get("code", "mcp_error")))
-    result = data.get("result", data)
-    if isinstance(result, dict) and "content" in result:
-        texts = [
-            c.get("text", "")
-            for c in result["content"]
-            if c.get("type") == "text"
-        ]
-        combined = "\n".join(texts)
-        try:
-            return json.loads(combined)
-        except json.JSONDecodeError:
-            return combined
-    return result
+    return _parse_mcp_response_result(data.get("result", data))
 
 
 def _parse_sse(body: str) -> Any:
@@ -158,6 +157,11 @@ def _parse_mcp_response_result(result: Any) -> Any:
     if isinstance(result, dict) and "content" in result:
         texts = [c.get("text", "") for c in result["content"] if c.get("type") == "text"]
         combined = "\n".join(texts)
+        if result.get("isError"):
+            # MCP reports tool failures in-band: HTTP 200 with isError=true.
+            message = combined.strip().split("\n\n", 1)[0] or "MCP tool error"
+            logger.error("MCP tool returned error: %s", combined[:1000])
+            raise McpClientError(message, code="mcp_tool_error")
         try:
             return json.loads(combined)
         except json.JSONDecodeError:
