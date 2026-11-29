@@ -117,3 +117,14 @@ async def test_search_jobs_returns_ids():
     page = {"sections": {}, "job_ids": ["111", "222"]}
     gateway = McpLinkedInGateway(client=_client(FakeMcpServer(tool_text=json.dumps(page))))
     assert await gateway.search_jobs({"keywords": "x"}) == ["111", "222"]
+
+
+async def test_redirect_loop_on_profile_means_session_expired():
+    server = FakeMcpServer(
+        tool_text="Error: Page.goto: net::ERR_TOO_MANY_REDIRECTS at https://www.linkedin.com/in/me/",
+        tool_is_error=True,
+    )
+    gateway = McpLinkedInGateway(client=_client(server))
+    with pytest.raises(McpClientError) as exc:
+        await gateway.ensure_session()
+    assert exc.value.code == "session_expired"

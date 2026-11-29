@@ -72,7 +72,9 @@ class McpLinkedInGateway:
         try:
             await self._client.call_tool("get_my_profile", {})
         except McpClientError as e:
-            if "session" in e.message.lower() or "auth" in e.message.lower():
+            msg = e.message.lower()
+            # LinkedIn answers a rejected login with an endless redirect loop.
+            if "session" in msg or "auth" in msg or "too_many_redirects" in msg:
                 raise McpClientError("LinkedIn session expired; re-authenticate via MCP", code="session_expired") from e
             raise
 
