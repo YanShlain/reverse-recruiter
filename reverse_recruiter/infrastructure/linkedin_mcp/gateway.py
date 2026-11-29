@@ -49,10 +49,24 @@ def _job_from_raw(job_id: str, raw: dict[str, Any]) -> Job:
     )
 
 
+_BOT_CHECK_MARKERS = (
+    "security verification",
+    "verifies you are not a bot",
+    "verify you are human",
+)
+
+
+def _looks_like_bot_check(result: dict[str, Any]) -> bool:
+    sections = result.get("sections")
+    text = " ".join(str(v) for v in sections.values()) if isinstance(sections, dict) else ""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _BOT_CHECK_MARKERS)
+
+
 class McpLinkedInGateway:
-    def __init__(self, base_url: str | None = None) -> None:
+    def __init__(self, base_url: str | None = None, client: McpHttpClient | None = None) -> None:
         url = base_url or os.getenv("MCP_BASE_URL", "http://linkedin-mcp:3000/mcp")
-        self._client = McpHttpClient(url)
+        self._client = client or McpHttpClient(url)
 
     async def ensure_session(self) -> None:
         try:
@@ -72,6 +86,12 @@ class McpLinkedInGateway:
         args = {k: v for k, v in filters.items() if v is not None and k != "use_llm"}
         args.setdefault("max_pages", 1)
         result = await self._client.call_tool("search_jobs", args)
+        if isinstance(result, dict) and not (result.get("job_ids") or result.get("jobs")):
+            if _looks_like_bot_check(result):
+                raise McpClientError(
+                    "LinkedIn showed a bot-verification page instead of search results",
+                    code="linkedin_blocked",
+                )
         if isinstance(result, dict):
             ids = result.get("job_ids") or result.get("jobs") or []
             if ids and isinstance(ids[0], dict):

@@ -47,8 +47,8 @@ class SearchService:
             results.sort(key=lambda j: j.match_score or 0, reverse=True)
             return await self._jobs.merge_search_snapshot(results, search_run_id)
         except McpClientError as e:
-            if e.code == "session_expired":
-                raise SearchServiceError(e.message, code="session_expired") from e
+            if e.code in ("session_expired", "linkedin_blocked"):
+                raise SearchServiceError(e.message, code=e.code) from e
             raise SearchServiceError(e.message, code="mcp_unavailable") from e
 
     async def run_saved(self, saved_search_id: str, use_llm: bool = False) -> list[Job]:
