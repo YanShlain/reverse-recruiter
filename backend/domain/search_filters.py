@@ -13,8 +13,9 @@ class SearchFilters(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    keywords: Annotated[str, Field(min_length=1, max_length=200)]
-    location: Annotated[str, Field(max_length=200)] | None = None
+    # No length cap: real LinkedIn boolean queries run well past 200 characters.
+    keywords: Annotated[str, Field(min_length=1)]
+    location: str | None = None
     max_days_old: Annotated[int, Field(ge=1, le=365)] | None = 7
     min_match_score: Annotated[float, Field(ge=0, le=100)] | None = 60
     work_type: list[WorkType] = ["on-site", "hybrid"]

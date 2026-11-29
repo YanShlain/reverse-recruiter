@@ -75,11 +75,16 @@ def test_edge_work_type_deduplicated():
 
 
 def test_edge_text_lengths():
-    assert SearchFilters(keywords="k" * 200, location="l" * 200)
-    with pytest.raises(ValidationError):
-        SearchFilters(keywords="k" * 201)
-    with pytest.raises(ValidationError):
-        SearchFilters(keywords="x", location="l" * 201)
+    """Long boolean queries and locations are accepted; only empty keywords are rejected."""
+    long_query = (
+        '("Software Engineer" OR "AI Engineer" OR "Staff Engineer" OR "Tech Lead" OR "Backend" '
+        'OR "Developer" OR "Team Lead" OR "Team Leader" OR "Software Engineering Manager" '
+        'OR "SW Engineer" OR "Full Stack Engineer" OR "Back End Developer") '
+        "NOT (Researcher OR PhD OR Intern)"
+    )
+    assert len(long_query) > 200
+    f = SearchFilters(keywords=long_query, location="l" * 1000)
+    assert f.keywords == long_query
     with pytest.raises(ValidationError):
         SearchFilters(keywords="")
 

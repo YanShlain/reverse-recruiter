@@ -134,7 +134,7 @@ def test_risk_fm1_invalid_values_rejected_nothing_stored(client, gateway_calls):
         {"max_pages": "5; rm"},
         {"max_days_old": 2.5},
         {"min_match_score": "abc"},
-        {"keywords": "k" * 201},
+        {"keywords": ""},
     ]
     for extra in bad_bodies:
         resp = client.post(SEARCH, json={"keywords": "engineer", **extra})

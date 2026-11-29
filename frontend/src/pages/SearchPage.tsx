@@ -5,10 +5,17 @@ import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable } from "../components/JobTable";
 import { openJobUrls } from "../utils/applyBatch";
 
+const DEFAULT_KEYWORDS =
+  '("Software Engineer" OR "AI Engineer" OR "Staff Engineer" OR "Tech Lead" OR "Backend" OR ' +
+  '"Developer" OR "Team Lead" OR "Team Leader" OR "Software Engineering Manager" OR ' +
+  '"SW Engineer" OR "Full Stack Engineer" OR "Back End Developer") ' +
+  "NOT (Researcher OR PhD OR Intern)";
+const DEFAULT_LOCATION = "Tel Aviv District, Israel";
+
 export function SearchPage() {
   const qc = useQueryClient();
-  const [keywords, setKeywords] = useState("software engineer");
-  const [location, setLocation] = useState("");
+  const [keywords, setKeywords] = useState(DEFAULT_KEYWORDS);
+  const [location, setLocation] = useState(DEFAULT_LOCATION);
   const [maxDays, setMaxDays] = useState("7");
   const [minScore, setMinScore] = useState("60");
   const [onsite, setOnsite] = useState(true);
