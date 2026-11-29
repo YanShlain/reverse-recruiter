@@ -95,6 +95,8 @@ export function SearchPage() {
       <div className="main-pane">
         <h1>Search</h1>
         {error && <div className="error">{error}</div>}
+        {saveMutation.isError && <div className="error">{saveMutation.error.message}</div>}
+        {saveMutation.isSuccess && <div data-testid="save-search-success">Saved</div>}
         <div className="toolbar">
           <input
             data-testid="search-keywords"
@@ -170,7 +172,7 @@ export function SearchPage() {
           <button data-testid="search-button" onClick={runSearch} disabled={loading}>
             {loading ? "Searching…" : "Search"}
           </button>
-          <button data-testid="save-search-button" onClick={() => saveMutation.mutate()}>Save search</button>
+          <button data-testid="save-search-button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>Save search</button>
           <button
             disabled={selected.size === 0}
             onClick={() => applyMutation.mutate()}
