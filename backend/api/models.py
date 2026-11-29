@@ -3,6 +3,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from backend.domain.search_filters import SearchFilters
+
 
 class ErrorResponse(BaseModel):
     error: str
@@ -10,16 +12,12 @@ class ErrorResponse(BaseModel):
     detail: Any | None = None
 
 
-class SearchRequest(BaseModel):
-    keywords: str
-    location: str | None = None
-    date_posted: str | None = None
+class SearchRequest(SearchFilters):
+    # job_type / experience_level / easy_apply / sort_by are forwarded to MCP unchanged.
     job_type: str | None = None
     experience_level: str | None = None
-    work_type: str | None = None
     easy_apply: bool = False
     sort_by: str | None = None
-    max_pages: int = 1
     use_llm: bool = False
 
 
