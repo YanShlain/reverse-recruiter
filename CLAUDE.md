@@ -1,0 +1,112 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (via a LinkedIn MCP server), open them in browser tabs to apply manually, and track an application pipeline. Requirements are in `docs/original_requirements.md`; the architecture plan is in `plan.md`. The README documents every REST endpoint with curl examples.
+
+## Where to find things
+
+| You want to change… | Look in |
+|---|---|
+| A REST endpoint | `backend/api/routers/<area>.py` (`health`, `session`, `search`, `apply`, `pipeline`); request/response models in `backend/api/models.py` |
+| Wiring (which store/gateway/scorer is used) | `backend/api/dependencies.py` (composition root), app setup and the `/api/v1` prefix in `backend/main.py` |
+| Search flow, caching, scoring order | `backend/services/search_service.py` (`run_search`, `run_saved`, `_cached_details`) |
+| Lifecycle / progress / interview rules | `backend/services/pipeline_service.py`; states in `backend/domain/enums.py` |
+| Entities (`Job`, `PipelineJob`, `ProfileSnapshot`, `SavedSearch`) | `backend/domain/entities.py`; interfaces in `domain/gateways.py`, `domain/repositories.py` |
+| How LinkedIn page text becomes data | `backend/infrastructure/linkedin_mcp/gateway.py` (parsers + `MockLinkedInGateway`); MCP protocol in `client.py` |
+| Match score | `backend/infrastructure/scoring/rules_scorer.py` (default), `llm_scorer.py` |
+| Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`, `saved_searches.json`, `settings.json` (git-ignored `data/`) |
+| Env vars / defaults | `backend/config.py` |
+| UI pages | `frontend/src/pages/SearchPage.tsx` (search form, saved searches, apply), `PipelinePage.tsx` (pipeline, confirm) |
+| UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (status, progress, interviews); routes `/` and `/pipeline` in `App.tsx` |
+| Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
+| Opening job tabs | `frontend/src/utils/applyBatch.ts` |
+| Tests | `tests/unit/` (parsers, scorer, services, MCP client, middleware), `tests/integration/test_api_*.py` (one file per router); fixtures in `tests/conftest.py` |
+| Requirements / architecture / endpoint docs | `docs/original_requirements.md`, `plan.md`, `README.md` |
+
+Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ensure`, `POST /search/`, `GET|POST /search/saved`, `POST /search/saved/{id}/run`, `GET /search/settings`, `POST /apply`, `GET /pipeline`, `POST /pipeline/confirm`, `GET|PATCH /pipeline/{job_id}`, `POST /pipeline/{job_id}/interviews`, `PATCH|DELETE /pipeline/{job_id}/interviews/{event_id}`.
+
+Search filters accepted by `POST /search/` (`SearchRequest` in `api/models.py`): `keywords`, `location`, `date_posted`, `job_type`, `experience_level`, `work_type`, `easy_apply`, `sort_by`, `max_pages`, `use_llm`. They are passed through to the MCP `search_jobs` tool; `scripts/mcp_list_search_tool.py` prints that tool's input schema from a live server. The Search page currently sends only `keywords`, `location`, `max_pages` and `use_llm`.
+
+Feature work done with `/code-factory` keeps its design, plan, tests map and walkthrough in `docs/<job>/` and its machine state in `factory/jobs/<job>/`; the code stays in the folders above.
+
+Adding a field end to end usually touches: `domain/entities.py` → the gateway parser (and `MockLinkedInGateway`) → `api/models.py` (`JobRow`) → `frontend/src/api/client.ts` types → the page/component, plus a test in `tests/unit` and `tests/integration`.
+
+## Job: search-filters (in progress)
+
+Adds search filters `max_days_old` (default 7), `min_match_score` (default 60), `work_type` (on-site/hybrid list) and `max_pages` (1-5), results sorted by published age then score, saved with saved searches, plus Playwright UI tests in `frontend/e2e/` (`npm test`, mock mode). Design, workplan and acceptance scenarios: `docs/search-filters/`. Tests are acceptance criteria; do not weaken them.
+
+## Branching
+
+`dev` is the working branch; PRs target `dev`, not `main` (`main` only holds an unrelated initial commit).
+
+## Commands
+
+Backend (Python ≥3.12, managed with **uv**; run from the repo root):
+
+```powershell
+uv sync --extra dev                      # install incl. pytest
+$env:MOCK_MCP="true"; $env:DATA_DIR="data"
+uv run uvicorn backend.main:app --reload --port 8000
+```
+
+Tests (pytest, `asyncio_mode = "auto"`):
+
+```bash
+uv run pytest                                             # all
+uv run pytest tests/unit                                  # unit only
+uv run pytest tests/integration/test_api_pipeline.py      # one file
+uv run pytest tests/unit/test_rules_scorer.py::test_name  # one test
+uv run pytest -k "saved_search"                           # by keyword
+```
+
+`tests/conftest.py` forces `MOCK_MCP=true`, points `settings.data_dir` at a per-test `tmp_path`, and calls `reset_dependencies()` around every test. Use the `client` fixture (FastAPI `TestClient`) plus `search_job_ids` / `in_progress_job_id` for API tests.
+
+Frontend (`frontend/`, React 18 + Vite + TypeScript + TanStack Query):
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # tsc -b && vite build (this is the type check; there is no lint or test script)
+```
+
+Docker: `docker compose up --build` runs backend + frontend (mock mode by default). There is no linter/formatter configured for Python.
+
+## Live LinkedIn MCP
+
+The MCP server runs **on the host**, not in Docker:
+
+```powershell
+uvx mcp-server-linkedin@4.31.0 --login   # one-time, opens a browser
+uvx mcp-server-linkedin@4.31.0 --transport streamable-http --host 127.0.0.1 --port 3001 --path /mcp
+$env:MOCK_MCP="false"; uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+- Version ≥4.31 is required (older ones return no job IDs from LinkedIn's redesigned search).
+- The server rejects non-loopback Host headers (HTTP 421). For the Dockerized backend, run it with `--host 0.0.0.0 --http-token-file <file>` and pass `MCP_TOKEN` (the client sends it as a Bearer token).
+- The server handles one tool call at a time (one shared browser), so parallelizing `get_job_details` gives no speedup. A first 25-job search takes 1–3 minutes. Speed comes from caching: the profile is cached for 30 minutes, and job details already stored are reused (`SearchService._cached_details`).
+- Verify with `GET /api/v1/ready` (`"mcp": true`) and `POST /api/v1/session/ensure`.
+- On Windows, killing the uvicorn reloader can leave an orphaned worker still serving :8000 with old code/settings. If behavior looks stale, check which process and folder owns the port.
+
+Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LLM_API_KEY`, `LLM_MODEL`, `LOG_LEVEL` (`backend/config.py`).
+
+## Architecture
+
+**Communication boundaries:** the frontend calls only the backend REST API under `/api/v1` (`frontend/src/api/client.ts`). Only the backend talks to the MCP server. The browser never calls MCP; it only `window.open`s LinkedIn job URLs.
+
+Backend is layered (`backend/`):
+
+- `domain/`: Pydantic entities (`Job`, `PipelineJob`, `ProfileSnapshot`, `SavedSearch`), enums (`LifecycleState`, progress stages, interview types), and `Protocol` interfaces: `ILinkedInGateway`, `IMatchScorer` (`gateways.py`), and `IJobStore`, `ISavedSearchStore` (`repositories.py`).
+- `services/`: the use cases. `SearchService` (ensure session → profile → `search_jobs` → per-job details → score → upsert into pipeline → sort → `merge_search_snapshot`), `PipelineService` (owns all lifecycle state transitions and interviews), `SavedSearchService`.
+- `infrastructure/`: adapters.
+  - `linkedin_mcp/client.py`: a hand-rolled streamable-HTTP MCP client (initialize handshake, SSE parsing, reconnect on a 404 session, `isError` raised as `McpClientError`).
+  - `linkedin_mcp/gateway.py`: `McpLinkedInGateway` parses the server's **page-text** output (profile sections, job-posting sections) into entities, and detects bot checks and session errors. `MockLinkedInGateway` returns canned data.
+  - `json/`: JSON-file stores under `DATA_DIR`, all written through `atomic.write_json_atomic`.
+  - `scoring/`: `RulesMatchScorer` (whole-phrase skill matching) and `LlmMatchScorer` (falls back to rules).
+- `api/`: FastAPI routers, request/response models, and `RequestLoggingMiddleware`. `api/dependencies.py` is the composition root: `lru_cache` singletons pick mock vs real gateway from `settings.mock_mcp`. Any new cached dependency **must** be added to `reset_dependencies()`, or tests will leak state between runs.
+
+Error flow: `McpClientError.code` (`session_expired`, `linkedin_blocked`, …) is mapped by services to `SearchServiceError` / `PipelineServiceError`, then by routers to HTTP responses of the form `{"detail": {"error": code, "message": ...}}` (`mcp_unavailable` → 503, `session_expired` → 401, `not_found` → 404).
+
+Pipeline lifecycle: search rows become `in_progress` via `POST /apply` (the frontend then opens tabs, see `frontend/src/utils/applyBatch.ts`), then the user confirms `submitted` or `skipped`. `rejected` and the progress stages (`applied` → `screening` → `interview` → `offer`/`hired`/`withdrawn`) are set through `PATCH /pipeline/{job_id}`. Re-running a search merges into existing records rather than resetting their state.
+
+`scripts/` holds ad-hoc tools for poking a live MCP server (`smoke_test.py`, `test_mcp_profile.py`). These are not part of the pytest suite.
