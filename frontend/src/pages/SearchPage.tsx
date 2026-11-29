@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type JobRow, type SearchFilters } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable } from "../components/JobTable";
@@ -27,6 +27,19 @@ export function SearchPage() {
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
+
+  // Ticks while a search runs; keeps the final duration on screen afterwards.
+  useEffect(() => {
+    if (!loading) return;
+    const t0 = performance.now();
+    setElapsedMs(0);
+    const id = window.setInterval(() => setElapsedMs(performance.now() - t0), 100);
+    return () => {
+      window.clearInterval(id);
+      setElapsedMs(performance.now() - t0);
+    };
+  }, [loading]);
 
   const savedQuery = useQuery({
     queryKey: ["saved"],
@@ -100,92 +113,127 @@ export function SearchPage() {
   return (
     <div className="page split">
       <div className="main-pane">
-        <h1>Search</h1>
+        <div className="page-header">
+          <h1>Search</h1>
+          <div className="search-status">
+            {elapsedMs !== null && (
+              <div data-testid="search-elapsed" className={loading ? "running" : ""}>
+                {loading ? "Searching… " : "Search took "}
+                {(elapsedMs / 1000).toFixed(1)}s
+              </div>
+            )}
+            {elapsedMs !== null && !loading && (
+              <div data-testid="results-count">Total results: {rows.length}</div>
+            )}
+          </div>
+        </div>
         {error && <div className="error">{error}</div>}
         {saveMutation.isError && <div className="error">{saveMutation.error.message}</div>}
         {saveMutation.isSuccess && <div data-testid="save-search-success">Saved</div>}
-        <div className="toolbar">
-          <input
-            data-testid="search-keywords"
-            placeholder="Keywords"
-            value={keywords}
-            onChange={(e) => setKeywords(e.target.value)}
-          />
-          <input
-            data-testid="search-location"
-            placeholder="Location"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-          />
-          <label>
-            Max age (days)
-            <input
-              data-testid="max-days"
-              type="number"
-              min={1}
-              max={365}
-              value={maxDays}
-              onChange={(e) => setMaxDays(e.target.value)}
-            />
-          </label>
-          <label>
-            Min match score
-            <input
-              data-testid="min-score"
-              type="number"
-              min={0}
-              max={100}
-              value={minScore}
-              onChange={(e) => setMinScore(e.target.value)}
-            />
-          </label>
-          <label>
-            <input
-              data-testid="work-onsite"
-              type="checkbox"
-              checked={onsite}
-              onChange={(e) => setOnsite(e.target.checked)}
-            />
-            On-site
-          </label>
-          <label>
-            <input
-              data-testid="work-hybrid"
-              type="checkbox"
-              checked={hybrid}
-              onChange={(e) => setHybrid(e.target.checked)}
-            />
-            Hybrid
-          </label>
-          <label>
-            Pages
-            <input
-              data-testid="max-pages"
-              type="number"
-              min={1}
-              max={5}
-              value={maxPages}
-              onChange={(e) => setMaxPages(e.target.value)}
-            />
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={useLlm || settingsQuery.data?.use_llm_scoring}
-              onChange={(e) => setUseLlm(e.target.checked)}
-            />
-            LLM scoring
-          </label>
-          <button data-testid="search-button" onClick={runSearch} disabled={loading}>
-            {loading ? "Searching…" : "Search"}
-          </button>
-          <button data-testid="save-search-button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>Save search</button>
-          <button
-            disabled={selected.size === 0}
-            onClick={() => applyMutation.mutate()}
-          >
-            Apply ({selected.size})
-          </button>
+        <div className="search-form">
+          <div className="form-row text-row">
+            <label className="field">
+              <span>Keywords</span>
+              <input
+                data-testid="search-keywords"
+                placeholder="Keywords"
+                value={keywords}
+                onChange={(e) => setKeywords(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Location</span>
+              <input
+                data-testid="search-location"
+                placeholder="Location"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row">
+            <label className="field">
+              <span>Max age (days)</span>
+              <input
+                data-testid="max-days"
+                type="number"
+                min={1}
+                max={365}
+                value={maxDays}
+                onChange={(e) => setMaxDays(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Min match score</span>
+              <input
+                data-testid="min-score"
+                type="number"
+                min={0}
+                max={100}
+                value={minScore}
+                onChange={(e) => setMinScore(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Pages</span>
+              <input
+                data-testid="max-pages"
+                type="number"
+                min={1}
+                max={5}
+                value={maxPages}
+                onChange={(e) => setMaxPages(e.target.value)}
+              />
+            </label>
+            <div className="field">
+              <span>Work type</span>
+              <div className="checks">
+                <label>
+                  <input
+                    data-testid="work-onsite"
+                    type="checkbox"
+                    checked={onsite}
+                    onChange={(e) => setOnsite(e.target.checked)}
+                  />
+                  On-site
+                </label>
+                <label>
+                  <input
+                    data-testid="work-hybrid"
+                    type="checkbox"
+                    checked={hybrid}
+                    onChange={(e) => setHybrid(e.target.checked)}
+                  />
+                  Hybrid
+                </label>
+              </div>
+            </div>
+            <div className="field">
+              <span>Scoring</span>
+              <div className="checks">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={useLlm || !!settingsQuery.data?.use_llm_scoring}
+                    onChange={(e) => setUseLlm(e.target.checked)}
+                  />
+                  LLM scoring
+                </label>
+              </div>
+            </div>
+            <div className="actions">
+              <button data-testid="search-button" className="primary" onClick={runSearch} disabled={loading}>
+                {loading ? "Searching…" : "Search"}
+              </button>
+              <button data-testid="save-search-button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>Save search</button>
+              <button
+                disabled={selected.size === 0}
+                onClick={() => applyMutation.mutate()}
+              >
+                Apply ({selected.size})
+              </button>
+            </div>
+          </div>
         </div>
         {savedQuery.data && savedQuery.data.length > 0 && (
           <div className="saved-list">
@@ -210,7 +258,7 @@ export function SearchPage() {
             ))}
           </div>
         )}
-        <div data-testid="results-table">
+        <div data-testid="results-table" className="table-scroll">
           <JobTable
             rows={rows}
             selected={selected}

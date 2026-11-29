@@ -1,5 +1,6 @@
 :root {
   font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11pt;
   color: #1a1a1a;
   background: #f6f7f9;
 }
@@ -10,6 +11,13 @@
 
 body {
   margin: 0;
+}
+
+input,
+button,
+select,
+textarea {
+  font: inherit;
 }
 
 .app header {
@@ -35,6 +43,7 @@ body {
 .page.split {
   display: grid;
   grid-template-rows: 1fr 40%;
+  grid-template-columns: minmax(0, 1fr); /* a wide table scrolls instead of widening the page */
   height: calc(100vh - 52px);
 }
 
@@ -86,7 +95,6 @@ button:disabled {
 .job-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
   background: #fff;
 }
 
@@ -148,4 +156,117 @@ button:disabled {
   background: #fff8e6;
   padding: 0.5rem;
   border-radius: 4px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.page-header h1 {
+  margin: 0 0 0.75rem;
+}
+
+.search-status {
+  text-align: right;
+  color: #445;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.search-status .running {
+  color: #0b5fff;
+  font-weight: 600;
+}
+
+.search-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 1rem;
+}
+
+.form-row.text-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.field > span {
+  font-size: 0.85em;
+  color: #556;
+}
+
+.field input:not([type="checkbox"]) {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  width: 100%;
+}
+
+.field input[type="number"] {
+  width: 8rem;
+}
+
+.checks {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  min-height: 2.15em;
+}
+
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+button.primary {
+  background: #0b5fff;
+  border-color: #0b5fff;
+  color: #fff;
+}
+
+.job-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.job-table th.sortable:hover {
+  background: #f0f3f8;
+}
+
+.sort-arrow {
+  color: #99a;
+  font-size: 0.85em;
+}
+
+.job-table th[aria-sort="ascending"] .sort-arrow,
+.job-table th[aria-sort="descending"] .sort-arrow {
+  color: #0b5fff;
+}
+
+.table-scroll {
+  overflow-x: auto;
 }
