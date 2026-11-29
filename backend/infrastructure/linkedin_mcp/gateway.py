@@ -389,17 +389,26 @@ class MockLinkedInGateway:
         keywords = "engineer"
         idx = self._JOB_IDS.index(job_id) if job_id in self._JOB_IDS else 0
         companies = ["Acme Corp", "TechStart", "BigCo", "StartupXYZ", "CloudNine"]
+        # (published, work_type, location, extra skills in the description): varied so the
+        # search filters are observable. With the default filters 1001 and 1003 pass, 1002 scores < 60.
+        published, work_type, location, extra = [
+            ("5 hours ago", "Hybrid", "San Francisco, CA", " FastAPI, React and TypeScript"),
+            ("1 day ago", "On-site", "Austin, TX", ""),
+            ("2 days ago", "Hybrid", "San Francisco, CA", " FastAPI, React and TypeScript"),
+            ("3 weeks ago", "Remote", "Remote", ""),
+            ("2 days ago", "Remote", "Remote", ""),
+        ][idx % 5]
         return Job(
             job_id=job_id,
             company=companies[idx % len(companies)],
             position=f"{keywords.title()} — Role {job_id}",
-            published="2 days ago",
+            published=published,
             applicant_count="47 applicants",
-            location="Remote",
-            work_type="Remote",
+            location=location,
+            work_type=work_type,
             salary="$120,000 - $160,000" if idx % 2 == 0 else None,
             url=f"https://www.linkedin.com/jobs/view/{job_id}",
-            description=f"Looking for a {keywords} with Python and API experience.",
+            description=f"Looking for a {keywords} with Python and API experience.{extra}",
             easy_apply=idx % 3 == 0,
         )
 

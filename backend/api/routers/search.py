@@ -1,3 +1,4 @@
+from pydantic import ValidationError
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.api.dependencies import (
@@ -12,11 +13,14 @@ from backend.api.models import (
     SettingsResponse,
 )
 from backend.domain.entities import Job
+from backend.domain.search_filters import SearchFilters
 from backend.infrastructure.json.settings_store import JsonSettingsStore
 from backend.services.saved_search_service import SavedSearchService
 from backend.services.search_service import SearchService, SearchServiceError
 
 router = APIRouter(prefix="/search", tags=["search"])
+
+_STATUS = {"session_expired": 401, "invalid_filters": 422}
 
 
 def _to_row(job: Job) -> JobRow:
@@ -71,7 +75,13 @@ async def save_search(
     body: SavedSearchCreateRequest,
     svc: SavedSearchService = Depends(get_saved_search_service),
 ) -> dict:
-    saved = await svc.save(body.name, body.filters)
+    try:
+        filters = SearchFilters.model_validate(body.filters)
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=422, detail=e.errors(include_url=False, include_context=False)
+        ) from e
+    saved = await svc.save(body.name, filters.model_dump())
     return saved.model_dump(mode="json")
 
 
@@ -82,7 +92,7 @@ async def run_saved(saved_id: str, use_llm: bool = False) -> list[JobRow]:
         jobs = await svc.run_saved(saved_id, use_llm=use_llm)
         return [_to_row(j) for j in jobs]
     except SearchServiceError as e:
-        status = 401 if e.code == "session_expired" else 503
+        status = _STATUS.get(e.code, 503)
         raise HTTPException(
             status_code=status,
             detail={"error": e.code, "message": e.message},
