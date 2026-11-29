@@ -128,3 +128,59 @@ async def test_redirect_loop_on_profile_means_session_expired():
     with pytest.raises(McpClientError) as exc:
         await gateway.ensure_session()
     assert exc.value.code == "session_expired"
+
+
+_JOB_PAGE = """Protego Health
+
+Senior Software Engineer
+
+Tel Aviv District, Israel · 4 months ago · Over 100 applicants
+
+Promoted by hirer · Actively reviewing applicants
+
+Hybrid
+Full-time
+Easy Apply
+Save
+About the job
+
+About Us
+
+Protego builds AI-powered tools.
+"""
+
+
+async def test_job_details_parsed_from_page_text():
+    raw = {"url": "https://www.linkedin.com/jobs/view/4446635664/", "sections": {"job_posting": _JOB_PAGE}}
+    gateway = McpLinkedInGateway(client=_client(FakeMcpServer(tool_text=json.dumps(raw))))
+    job = await gateway.get_job_details("4446635664")
+    assert job.company == "Protego Health"
+    assert job.position == "Senior Software Engineer"
+    assert job.location == "Tel Aviv District, Israel"
+    assert job.published == "4 months ago"
+    assert job.applicant_count == "Over 100 applicants"
+    assert job.work_type == "Hybrid"
+    assert job.easy_apply is True
+    assert job.already_applied is None
+    assert job.description.startswith("About Us")
+    assert job.url == "https://www.linkedin.com/jobs/view/4446635664/"
+
+
+async def test_job_details_structured_fields_still_supported():
+    raw = {"title": "Dev", "company": "Acme", "location": "Remote"}
+    gateway = McpLinkedInGateway(client=_client(FakeMcpServer(tool_text=json.dumps(raw))))
+    job = await gateway.get_job_details("1")
+    assert (job.company, job.position, job.location) == ("Acme", "Dev", "Remote")
+
+
+async def test_search_page_error_is_reported_not_empty():
+    page = {
+        "sections": {},
+        "job_ids": [],
+        "section_errors": {"search_results": {"message": "Page.goto: Timeout 29922ms exceeded.\nmore"}},
+    }
+    gateway = McpLinkedInGateway(client=_client(FakeMcpServer(tool_text=json.dumps(page))))
+    with pytest.raises(McpClientError) as exc:
+        await gateway.search_jobs({"keywords": "x"})
+    assert exc.value.code == "linkedin_page_error"
+    assert "Timeout 29922ms exceeded." in exc.value.message

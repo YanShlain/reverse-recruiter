@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any
 
 from reverse_recruiter.domain.entities import Job, ProfileSnapshot
@@ -30,7 +31,53 @@ def _profile_from_raw(raw: dict[str, Any]) -> ProfileSnapshot:
     )
 
 
+_WORK_TYPES = {"remote": "Remote", "hybrid": "Hybrid", "on-site": "On-site", "onsite": "On-site"}
+_SALARY_RE = re.compile(r"[$€£₪]\s?\d|\d[\d,.]*\s?[kK]?\s?/\s?(yr|year|mo|month|hr|hour)\b")
+
+
+def _parse_job_posting_text(text: str) -> dict[str, Any]:
+    """Parse the innerText of a LinkedIn job page (mcp-server-linkedin >= 4.23).
+
+    Newer server versions return ``sections.job_posting`` as page text instead of
+    structured fields. The page starts with: company, title, then a
+    "location · posted · applicants" line, followed by chips such as
+    Hybrid / Full-time / Easy Apply, and the description after "About the job".
+    """
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    out: dict[str, Any] = {}
+    if len(lines) >= 2:
+        out["company"], out["title"] = lines[0], lines[1]
+    meta_idx = next((i for i, ln in enumerate(lines[:6]) if "·" in ln), None)
+    if meta_idx is not None:
+        parts = [p.strip() for p in lines[meta_idx].split("·")]
+        out["location"] = parts[0]
+        for p in parts[1:]:
+            low = p.lower()
+            if "applicant" in low or "clicked apply" in low:
+                out["applicant_count"] = p
+            elif "ago" in low or low.startswith(("posted", "reposted")):
+                out["posted"] = p
+    head_end = next((i for i, ln in enumerate(lines) if ln.lower() == "about the job"), len(lines))
+    head = lines[:head_end]
+    for ln in head:
+        wt = _WORK_TYPES.get(ln.lower())
+        if wt and "work_type" not in out:
+            out["work_type"] = wt
+        if "salary" not in out and _SALARY_RE.search(ln) and len(ln) < 80:
+            out["salary"] = ln
+    lowered_head = [ln.lower() for ln in head]
+    out["easy_apply"] = "easy apply" in lowered_head
+    if any(re.match(r"^applied( \d| on |$)", ln) for ln in lowered_head[2:]):
+        out["already_applied"] = True
+    if head_end < len(lines):
+        out["description"] = "\n".join(lines[head_end + 1 :])
+    return out
+
+
 def _job_from_raw(job_id: str, raw: dict[str, Any]) -> Job:
+    sections = raw.get("sections")
+    if isinstance(sections, dict) and isinstance(sections.get("job_posting"), str):
+        raw = {**_parse_job_posting_text(sections["job_posting"]), **{k: v for k, v in raw.items() if k != "sections"}}
     salary = raw.get("salary") or raw.get("salary_range")
     applicants = raw.get("applicant_count") or raw.get("applicants")
     return Job(
@@ -54,6 +101,14 @@ _BOT_CHECK_MARKERS = (
     "verifies you are not a bot",
     "verify you are human",
 )
+
+
+def _first_error_line(errors: Any) -> str:
+    first = next(iter(errors.values()), errors) if isinstance(errors, dict) else errors
+    if isinstance(first, dict):
+        first = first.get("message") or first.get("error") or next(iter(first.values()), "")
+    text = str(first).strip()
+    return text.splitlines()[0][:200] if text else "unknown error"
 
 
 def _looks_like_bot_check(result: dict[str, Any]) -> bool:
@@ -93,6 +148,14 @@ class McpLinkedInGateway:
                 raise McpClientError(
                     "LinkedIn showed a bot-verification page instead of search results",
                     code="linkedin_blocked",
+                )
+            errors = result.get("section_errors")
+            if errors:
+                # mcp-server-linkedin reports page failures (e.g. navigation
+                # timeouts) here while still returning an empty, non-error result.
+                raise McpClientError(
+                    f"LinkedIn search page failed to load: {_first_error_line(errors)}",
+                    code="linkedin_page_error",
                 )
         if isinstance(result, dict):
             ids = result.get("job_ids") or result.get("jobs") or []
