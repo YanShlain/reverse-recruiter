@@ -8,7 +8,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || err.detail?.message || "Request failed");
+    const d = err.detail;
+    const listMsg = Array.isArray(d)
+      ? d.map((e: { loc?: unknown[]; msg?: string }) => `${(e.loc ?? []).slice(1).join(".")}: ${e.msg ?? ""}`).join("; ")
+      : "";
+    throw new Error(err.message || d?.message || listMsg || "Request failed");
   }
   return res.json() as Promise<T>;
 }
@@ -28,6 +32,15 @@ export interface JobRow {
   progress_stage?: string | null;
   already_applied?: boolean | null;
   dimmed?: boolean;
+}
+
+export interface SearchFilters {
+  keywords: string;
+  location: string | null;
+  max_days_old: number | null;
+  min_match_score: number | null;
+  work_type: ("on-site" | "hybrid")[];
+  max_pages: number;
 }
 
 export interface PipelineJob extends JobRow {
