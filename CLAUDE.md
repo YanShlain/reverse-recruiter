@@ -32,9 +32,9 @@ Feature work done with `/code-factory` keeps its design, plan, tests map and wal
 
 Adding a field end to end usually touches: `domain/entities.py` → the gateway parser (and `MockLinkedInGateway`) → `api/models.py` (`JobRow`) → `frontend/src/api/client.ts` types → the page/component, plus a test in `tests/unit` and `tests/integration`.
 
-## Job: search-filters (in progress)
+## Job: search-filters (done)
 
-Adds search filters `max_days_old` (default 7), `min_match_score` (default 60), `work_type` (on-site/hybrid list) and `max_pages` (1-5), results sorted by published age then score, saved with saved searches, plus Playwright UI tests in `frontend/e2e/` (`npm test`, mock mode). Design, workplan and acceptance scenarios: `docs/search-filters/`. Tests are acceptance criteria; do not weaken them.
+Walkthrough, design and progress are in `docs/search-filters/`. Adds search filters `max_days_old` (default 7), `min_match_score` (default 60), `work_type` (on-site/hybrid list) and `max_pages` (1-5), results sorted by published age then score, saved with saved searches, plus Playwright UI tests in `frontend/e2e/` (`npm test`, mock mode). Design, workplan and acceptance scenarios: `docs/search-filters/`. Tests are acceptance criteria; do not weaken them.
 
 ## Branching
 
@@ -67,7 +67,9 @@ Frontend (`frontend/`, React 18 + Vite + TypeScript + TanStack Query):
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm run build    # tsc -b && vite build (this is the type check; there is no lint or test script)
+npm run build    # tsc -b && vite build (this is the type check; there is no lint script)
+npx playwright install chromium   # once
+npm test         # Playwright specs in frontend/e2e (starts its own mock-mode servers on :8000 and :5173)
 ```
 
 Docker: `docker compose up --build` runs backend + frontend (mock mode by default). There is no linter/formatter configured for Python.

@@ -51,6 +51,15 @@ npm run dev
 
 UI: http://localhost:5173
 
+UI tests (Playwright, mock mode; starts its own backend on :8000 and Vite on :5173, so stop any running dev servers first):
+
+```bash
+cd frontend
+npm ci
+npx playwright install chromium
+npm test
+```
+
 Set `VITE_API_URL=http://localhost:8000/api/v1` if needed. The dev server proxies `/api` to the backend container hostname `backend:8000` when using Compose.
 
 ---
@@ -175,6 +184,25 @@ curl -s -X POST http://localhost:8000/api/v1/search/ \
   -H "Content-Type: application/json" \
   -d "{\"keywords\":\"python developer\",\"location\":\"Remote\",\"easy_apply\":false,\"use_llm\":false}"
 ```
+
+**Search filters** (design, walkthrough and progress: [docs/search-filters/](docs/search-filters/)). The same filters apply to saved searches. An omitted field gets its default; an explicit `null` means no restriction (except `max_pages`). Invalid values return 422.
+
+| Field | Values | Default |
+|-------|--------|---------|
+| `max_days_old` | 1-365 or `null` | 7 |
+| `min_match_score` | 0-100 or `null` | 60 |
+| `work_type` | list of `"on-site"`, `"hybrid"`; `[]` or `null` = any | both |
+| `max_pages` | 1-5 | 1 |
+
+Jobs hidden by the filters are still stored in the pipeline. Results are sorted newest first, then by match score.
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/search/ \
+  -H "Content-Type: application/json" \
+  -d "{\"keywords\":\"engineer\",\"max_days_old\":3,\"min_match_score\":0,\"work_type\":[\"hybrid\"],\"max_pages\":2}"
+```
+
+In the UI, the Search page has inputs for max age (days), min match score, on-site / hybrid checkboxes and pages; "Save search" stores them and the saved button re-runs them.
 
 **List / save / re-run saved searches:**
 
