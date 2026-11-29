@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type JobRow } from "../api/client";
+import { api, type JobRow, type SearchFilters } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable } from "../components/JobTable";
 import { openJobUrls } from "../utils/applyBatch";
@@ -9,6 +9,11 @@ export function SearchPage() {
   const qc = useQueryClient();
   const [keywords, setKeywords] = useState("software engineer");
   const [location, setLocation] = useState("");
+  const [maxDays, setMaxDays] = useState("7");
+  const [minScore, setMinScore] = useState("60");
+  const [onsite, setOnsite] = useState(true);
+  const [hybrid, setHybrid] = useState(true);
+  const [maxPages, setMaxPages] = useState("1");
   const [useLlm, setUseLlm] = useState(false);
   const [rows, setRows] = useState<JobRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -26,15 +31,23 @@ export function SearchPage() {
     queryFn: api.getSettings,
   });
 
+  const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v));
+  const filters: SearchFilters = {
+    keywords,
+    location: location || null,
+    max_days_old: numOrNull(maxDays),
+    min_match_score: numOrNull(minScore),
+    work_type: [...(onsite ? (["on-site"] as const) : []), ...(hybrid ? (["hybrid"] as const) : [])],
+    max_pages: numOrNull(maxPages) ?? 1,
+  };
+
   const runSearch = async () => {
     setLoading(true);
     setError(null);
     try {
       await api.ensureSession();
       const result = await api.search({
-        keywords,
-        location: location || null,
-        max_pages: 1,
+        ...filters,
         use_llm: useLlm,
       });
       setRows(result);
@@ -63,7 +76,7 @@ export function SearchPage() {
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      api.saveSearch(keywords, { keywords, location: location || null, max_pages: 1 }),
+      api.saveSearch(keywords, { ...filters }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["saved"] }),
   });
 
@@ -84,15 +97,68 @@ export function SearchPage() {
         {error && <div className="error">{error}</div>}
         <div className="toolbar">
           <input
+            data-testid="search-keywords"
             placeholder="Keywords"
             value={keywords}
             onChange={(e) => setKeywords(e.target.value)}
           />
           <input
+            data-testid="search-location"
             placeholder="Location"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
           />
+          <label>
+            Max age (days)
+            <input
+              data-testid="max-days"
+              type="number"
+              min={1}
+              max={365}
+              value={maxDays}
+              onChange={(e) => setMaxDays(e.target.value)}
+            />
+          </label>
+          <label>
+            Min match score
+            <input
+              data-testid="min-score"
+              type="number"
+              min={0}
+              max={100}
+              value={minScore}
+              onChange={(e) => setMinScore(e.target.value)}
+            />
+          </label>
+          <label>
+            <input
+              data-testid="work-onsite"
+              type="checkbox"
+              checked={onsite}
+              onChange={(e) => setOnsite(e.target.checked)}
+            />
+            On-site
+          </label>
+          <label>
+            <input
+              data-testid="work-hybrid"
+              type="checkbox"
+              checked={hybrid}
+              onChange={(e) => setHybrid(e.target.checked)}
+            />
+            Hybrid
+          </label>
+          <label>
+            Pages
+            <input
+              data-testid="max-pages"
+              type="number"
+              min={1}
+              max={5}
+              value={maxPages}
+              onChange={(e) => setMaxPages(e.target.value)}
+            />
+          </label>
           <label>
             <input
               type="checkbox"
@@ -101,10 +167,10 @@ export function SearchPage() {
             />
             LLM scoring
           </label>
-          <button onClick={runSearch} disabled={loading}>
+          <button data-testid="search-button" onClick={runSearch} disabled={loading}>
             {loading ? "Searching…" : "Search"}
           </button>
-          <button onClick={() => saveMutation.mutate()}>Save search</button>
+          <button data-testid="save-search-button" onClick={() => saveMutation.mutate()}>Save search</button>
           <button
             disabled={selected.size === 0}
             onClick={() => applyMutation.mutate()}
@@ -135,12 +201,14 @@ export function SearchPage() {
             ))}
           </div>
         )}
-        <JobTable
-          rows={rows}
-          selected={selected}
-          onSelect={setSelected}
-          onPositionClick={handlePositionClick}
-        />
+        <div data-testid="results-table">
+          <JobTable
+            rows={rows}
+            selected={selected}
+            onSelect={setSelected}
+            onPositionClick={handlePositionClick}
+          />
+        </div>
       </div>
       <DetailsPanel
         job={selectedJob}

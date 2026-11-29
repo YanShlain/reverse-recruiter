@@ -30,6 +30,15 @@ export interface JobRow {
   dimmed?: boolean;
 }
 
+export interface SearchFilters {
+  keywords: string;
+  location: string | null;
+  max_days_old: number | null;
+  min_match_score: number | null;
+  work_type: ("on-site" | "hybrid")[];
+  max_pages: number;
+}
+
 export interface PipelineJob extends JobRow {
   submitted_at?: string | null;
   interviews?: InterviewEvent[];
