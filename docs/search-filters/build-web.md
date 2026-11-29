@@ -21,3 +21,8 @@ STATUS: READY
 - Ports 8000/5173 were held by the user's own dev servers, so I ran the suite through a temporary copy of the config on ports 8190/8080 (8080 is in the backend CORS list; the copy was deleted).
 - Against this worktree's backend (no new filters yet): 7 pass, 4 fail. The 4 fail only because the backend lacks filtering and varied mock data (row counts): `saved-search` scenario 5, `default search shows only the matching jobs`, `clearing every restriction shows all five mock jobs`, `a score no job reaches ... (FM-5)`.
 - Passing: defaults sent, every edited filter sent, cleared age/score null, both boxes off `[]`, Searching/disabled state, API failure banner, cleared fields saved as null.
+
+## Round 2
+- `frontend/src/api/client.ts` `request()`: FastAPI 422 `detail` lists now become "field: msg; ..." messages instead of "Request failed".
+- `frontend/src/pages/SearchPage.tsx`: failed save shows its error in an `.error` banner, success shows "Saved" (`save-search-success`), and the Save button is disabled while saving.
+- Local check: `npm run build` passes.
