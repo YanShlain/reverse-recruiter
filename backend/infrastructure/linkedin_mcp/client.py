@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import uuid
 from typing import Any
 
@@ -32,10 +33,21 @@ def _transport_error(exc: httpx.RequestError, url: str) -> McpClientError:
 class McpHttpClient:
     """JSON-RPC client for MCP Streamable HTTP transport."""
 
-    def __init__(self, base_url: str, timeout: float = 120.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 120.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        token: str | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._transport = transport
         self._session_id: str | None = None
+        # mcp-server-linkedin requires a bearer token when it listens on a
+        # non-loopback host (e.g. so the Docker backend container can reach it).
+        token = token if token is not None else os.getenv("MCP_TOKEN", "")
+        self._auth = {"Authorization": f"Bearer {token}"} if token else {}
 
     async def _initialize(self, client: httpx.AsyncClient) -> None:
         logger.info("MCP initialize url=%s", self._base_url)
@@ -52,7 +64,7 @@ class McpHttpClient:
                         "clientInfo": {"name": "reverse-recruiter", "version": "1.0"},
                     },
                 },
-                headers={"Accept": "application/json, text/event-stream"},
+                headers={"Accept": "application/json, text/event-stream", **self._auth},
             )
         except httpx.RequestError as exc:
             raise _transport_error(exc, self._base_url) from exc
@@ -67,7 +79,7 @@ class McpHttpClient:
         self._session_id = resp.headers.get("mcp-session-id")
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             resp = await self._post_tool_call(client, name, arguments)
             if resp.status_code == 404 and self._session_id:
                 # Per MCP spec, 404 on a session id means the server dropped the
@@ -94,6 +106,7 @@ class McpHttpClient:
         headers = {
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
+            **self._auth,
         }
         if self._session_id:
             headers["mcp-session-id"] = self._session_id

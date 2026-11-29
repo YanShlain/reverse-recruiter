@@ -1,5 +1,7 @@
 import os
 import re
+import time
+from collections.abc import Callable
 from typing import Any
 
 from backend.domain.entities import Job, ProfileSnapshot
@@ -255,34 +257,95 @@ def _job_from_raw(job_id: str, raw: dict[str, Any]) -> Job:
     )
 
 
+_BOT_CHECK_MARKERS = (
+    "security verification",
+    "verifies you are not a bot",
+    "verify you are human",
+)
+
+
+def _session_error(e: McpClientError) -> McpClientError | None:
+    msg = e.message.lower()
+    # LinkedIn answers a rejected login with an endless redirect loop.
+    if "session" in msg or "auth" in msg or "too_many_redirects" in msg:
+        return McpClientError(
+            "LinkedIn session expired; re-authenticate via MCP",
+            code="session_expired",
+        )
+    return None
+
+
+def _first_error_line(errors: Any) -> str:
+    first = next(iter(errors.values()), errors) if isinstance(errors, dict) else errors
+    if isinstance(first, dict):
+        first = first.get("message") or first.get("error") or next(iter(first.values()), "")
+    text = str(first).strip()
+    return text.splitlines()[0][:200] if text else "unknown error"
+
+
+def _looks_like_bot_check(result: dict[str, Any]) -> bool:
+    sections = result.get("sections")
+    text = " ".join(str(v) for v in sections.values()) if isinstance(sections, dict) else ""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _BOT_CHECK_MARKERS)
+
+
 class McpLinkedInGateway:
-    def __init__(self, base_url: str | None = None) -> None:
-        url = base_url or os.getenv("MCP_BASE_URL", "http://linkedin-mcp:3000/mcp")
-        self._client = McpHttpClient(url)
+    # Loading the profile costs three LinkedIn page loads and it rarely changes.
+    PROFILE_TTL_SECONDS = 30 * 60
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        client: McpHttpClient | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        url = base_url or os.getenv("MCP_BASE_URL", "http://127.0.0.1:3001/mcp")
+        self._client = client or McpHttpClient(url)
+        self._clock = clock
+        self._profile: ProfileSnapshot | None = None
+        self._profile_at = 0.0
 
     async def ensure_session(self) -> None:
         await self.get_my_profile()
 
     async def get_my_profile(self) -> ProfileSnapshot:
+        # Cached: a search calls ensure_session() and then get_my_profile(),
+        # which used to load the same three profile pages twice.
+        if self._profile is not None and self._clock() - self._profile_at < self.PROFILE_TTL_SECONDS:
+            return self._profile
         try:
             raw = await self._client.call_tool(
                 "get_my_profile", {"sections": "experience,skills"}
             )
         except McpClientError as e:
-            if "session" in e.message.lower() or "auth" in e.message.lower():
-                raise McpClientError(
-                    "LinkedIn session expired; re-authenticate via MCP",
-                    code="session_expired",
-                ) from e
-            raise
-        if isinstance(raw, dict):
-            return _profile_from_raw(raw)
-        return ProfileSnapshot()
+            raise (_session_error(e) or e) from e
+        profile = _profile_from_raw(raw) if isinstance(raw, dict) else ProfileSnapshot()
+        if profile.headline or profile.skills or profile.experience_titles:
+            self._profile, self._profile_at = profile, self._clock()
+        return profile
 
     async def search_jobs(self, filters: dict) -> list[str]:
         args = {k: v for k, v in filters.items() if v is not None and k != "use_llm"}
         args.setdefault("max_pages", 1)
-        result = await self._client.call_tool("search_jobs", args)
+        try:
+            result = await self._client.call_tool("search_jobs", args)
+        except McpClientError as e:
+            raise (_session_error(e) or e) from e
+        if isinstance(result, dict) and not (result.get("job_ids") or result.get("jobs")):
+            if _looks_like_bot_check(result):
+                raise McpClientError(
+                    "LinkedIn showed a bot-verification page instead of search results",
+                    code="linkedin_blocked",
+                )
+            errors = result.get("section_errors")
+            if errors:
+                # mcp-server-linkedin reports page failures (e.g. navigation
+                # timeouts) here while still returning an empty, non-error result.
+                raise McpClientError(
+                    f"LinkedIn search page failed to load: {_first_error_line(errors)}",
+                    code="linkedin_page_error",
+                )
         if isinstance(result, dict):
             ids = result.get("job_ids") or result.get("jobs") or []
             if ids and isinstance(ids[0], dict):
