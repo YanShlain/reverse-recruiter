@@ -29,3 +29,6 @@ STATUS: READY
 ## Local check results
 - `uv sync --extra dev`: ok. `uv run pytest -q`: 149 passed.
 - Smoke boot with MOCK_MCP=true: `/api/v1/health` 200.
+
+## Round 2
+Review round 1 required changes only in the frontend (422 detail list message, save error banner). No api change made. Nits (gateway args denylist, `not_found` mapped to 503) left as existing behavior. Local check: `uv run pytest -q` -> 149 passed.
