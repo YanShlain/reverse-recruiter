@@ -55,85 +55,57 @@ Set `VITE_API_URL=http://localhost:8000/api/v1` if needed. The dev server proxie
 
 ---
 
-## Docker: full stack (MCP → backend → frontend)
+## LinkedIn MCP server (live data)
 
-`docker-compose.yml` starts three services **in order**:
+The backend is the only component that talks to the LinkedIn MCP server. Run the server on the host, where it uses your logged-in LinkedIn browser profile (`~/.linkedin-mcp/`, Windows: `%USERPROFILE%\.linkedin-mcp\`):
 
-1. **linkedin-mcp** — [stickerdaniel/linkedin-mcp-server](https://hub.docker.com/r/stickerdaniel/linkedin-mcp-server) on port 3000
-2. **backend** — FastAPI (`backend/` package), waits for MCP to start, calls MCP at `http://linkedin-mcp:3000/mcp`
-3. **frontend** — React UI, waits for backend, calls **only** `http://localhost:8000/api/v1` (never MCP)
+```powershell
+# One-time login, opens a browser window
+uvx mcp-server-linkedin@4.31.0 --login
 
-Every inbound REST call is logged by backend request middleware (`API request` / `API response` lines). Outbound MCP calls are logged in `backend.infrastructure.linkedin_mcp.client`.
-
-### 1. One-time LinkedIn login (on the host)
-
-MCP in Docker has no display; create the browser profile on the host first:
-
-```bash
-uvx linkedin-scraper-mcp@latest --login
+# Server (keep this terminal open)
+uvx mcp-server-linkedin@4.31.0 --transport streamable-http --host 127.0.0.1 --port 3001 --path /mcp
 ```
 
-Cookies are stored under `~/.linkedin-mcp/` (Windows: `%USERPROFILE%\.linkedin-mcp\`). Compose mounts this directory into the MCP container.
+Version 4.31 or newer is needed: older releases return no job IDs from LinkedIn's redesigned job search. The old `stickerdaniel/linkedin-mcp-server` Docker image is no longer used; on Windows it can't start Chromium on a bind-mounted profile directory.
 
-### 2. Start the stack
+### Backend on the host (simplest)
 
-**Mock mode (default, no live LinkedIn):** sample jobs; MCP container still starts but the backend does not call it.
+```powershell
+$env:MOCK_MCP = "false"
+uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+The default `MCP_BASE_URL` is `http://127.0.0.1:3001/mcp`.
+
+### Speed
+
+The MCP server drives one browser and handles one tool call at a time, so job details can't be fetched in parallel. A first search of 25 jobs takes one to three minutes. Later searches are much faster: the profile is cached for 30 minutes, and job details already stored from an earlier search are reused instead of loaded again.
+
+## Docker Compose (backend + frontend)
+
+`docker-compose.yml` starts **backend** and **frontend**. The backend container reaches the host MCP server at `http://host.docker.internal:3001/mcp`.
+
+**Mock mode (default, no live LinkedIn):**
 
 ```bash
 docker compose up --build
 ```
 
-**Live LinkedIn via MCP:**
+**Live LinkedIn:** the MCP server rejects connections that don't come from loopback (HTTP 421) unless it listens on all interfaces with a bearer token. Put a random string of 32+ characters in a token file, then:
 
 ```bash
-MOCK_MCP=false docker compose up --build
+uvx mcp-server-linkedin@4.31.0 --transport streamable-http --host 0.0.0.0 --port 3001 --path /mcp --http-token-file ~/.linkedin-mcp/http-token
+MOCK_MCP=false MCP_TOKEN=<token> docker compose up --build
 ```
-
-On Windows, if `~/.linkedin-mcp` does not expand correctly, set an explicit host path:
-
-```powershell
-$env:LINKEDIN_MCP_DATA = "$env:USERPROFILE\.linkedin-mcp"
-MOCK_MCP=false docker compose up --build
-```
-
-**Windows + Docker browser issue:** the `linkedin-mcp` container may fail to start Chromium on a bind-mounted `%USERPROFILE%\.linkedin-mcp` path (`Operation not permitted`). LinkedIn HTTP works, but `get_my_profile` / `search_jobs` fail. Use host MCP instead (same profile dir, no Docker browser):
-
-```powershell
-# Stop compose MCP if it holds port 3000
-docker compose stop linkedin-mcp
-
-# Host MCP (keep this terminal open)
-uvx linkedin-scraper-mcp@latest --transport streamable-http --host 127.0.0.1 --port 3000 --path /mcp
-
-# Local backend (separate terminal)
-$env:MOCK_MCP = "false"
-$env:MCP_BASE_URL = "http://127.0.0.1:3000/mcp"
-uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Point Cursor MCP at the same HTTP endpoint (`http://localhost:3000/mcp`) instead of `docker run` (which spawns extra containers without a stable port).
 
 | URL | Service |
 |-----|---------|
 | http://localhost:5173 | Frontend (browser → backend API only) |
 | http://localhost:8000/api/v1 | Backend REST API |
-| http://localhost:3000/mcp | MCP (backend only; not used by the UI) |
+| http://localhost:3001/mcp | MCP server on the host (backend only; not used by the UI) |
 
-### 3. Verify backend ↔ MCP in Docker
-
-Run these from the host while `docker compose up` is running.
-
-**MCP container**
-
-```bash
-docker compose ps linkedin-mcp
-docker compose logs linkedin-mcp --tail 30
-curl -s http://localhost:3000/health
-```
-
-Expect HTTP 2xx from `/health`. Connection refused means MCP is not listening on 3000.
-
-**Backend can reach MCP** (set `MOCK_MCP=false` for a real ping)
+### Verify backend ↔ MCP
 
 ```bash
 curl -s http://localhost:8000/api/v1/health
@@ -141,41 +113,20 @@ curl -s http://localhost:8000/api/v1/ready
 curl -s -X POST http://localhost:8000/api/v1/session/ensure
 ```
 
-With live MCP and a valid LinkedIn session:
+With live MCP and a valid LinkedIn session, `/ready` returns `{"status":"ok","mcp":true}` and `/session/ensure` returns the profile (`headline`, `skills`, `experience_titles`, …). If `/ready` shows `"mcp":false`, check the backend logs for `MCP request failed` or `mcp_unavailable`.
 
-- `/ready` → `{"status":"ok","mcp":true}`
-- `/session/ensure` → profile JSON (`headline`, `skills`, `experience_titles`, `raw`, …)
+Every inbound REST call is logged by backend request middleware (`API request` / `API response` lines). Outbound MCP calls are logged in `backend.infrastructure.linkedin_mcp.client`.
 
-If `/ready` shows `"mcp":false`, check `docker compose logs backend` for `MCP request failed` or `mcp_unavailable`. Confirm `MCP_BASE_URL` is `http://linkedin-mcp:3000/mcp` (Compose default).
-
-**Backend logs for API traffic**
-
-```bash
-docker compose logs backend --tail 50
-```
-
-Look for lines such as `API request method=GET path=/api/v1/health` and matching `API response ... status=200`.
-
-### 4. Environment variables (Compose)
+### Environment variables
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MOCK_MCP` | `true` | `false` → backend uses real `McpLinkedInGateway` |
-| `MCP_BASE_URL` | `http://linkedin-mcp:3000/mcp` | MCP endpoint **inside** the Compose network |
-| `LINKEDIN_MCP_DATA` | `~/.linkedin-mcp` | Host path mounted into the MCP container |
+| `MOCK_MCP` | `true` in Compose | `false` → backend uses the real `McpLinkedInGateway` |
+| `MCP_BASE_URL` | `http://127.0.0.1:3001/mcp` (Compose: `http://host.docker.internal:3001/mcp`) | MCP endpoint |
+| `MCP_TOKEN` | empty | Bearer token, needed when the MCP server listens on a non-loopback host |
 | `DATA_DIR` | `/app/data` | JSON persistence (`./data` volume) |
 | `LLM_API_KEY` | empty | Optional LLM scoring when `use_llm=true` |
 | `LOG_LEVEL` | `info` | Backend log level |
-
-### 5. Run backend against MCP only (no frontend)
-
-Useful when debugging LinkedIn integration:
-
-```bash
-docker compose up --build linkedin-mcp backend
-```
-
-Then run the curl checks in step 3.
 
 ---
 
