@@ -111,7 +111,7 @@ export function SearchPage() {
   };
 
   return (
-    <div className="page split">
+    <div className={selectedJob ? "page split with-details" : "page split"}>
       <div className="main-pane">
         <div className="page-header">
           <h1>Search</h1>
@@ -270,6 +270,7 @@ export function SearchPage() {
       <DetailsPanel
         job={selectedJob}
         onUpdated={() => selectedJob && handlePositionClick(selectedJob)}
+        onClose={() => setSelectedJob(null)}
       />
     </div>
   );

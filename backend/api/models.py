@@ -27,6 +27,8 @@ class JobRow(BaseModel):
     position: str
     published: str
     applicant_count: str | None = None
+    company_size: str | None = None
+    employees_on_linkedin: int | None = None
     match_score: float | None = None
     location: str
     work_type: str

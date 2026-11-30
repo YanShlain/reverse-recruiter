@@ -31,6 +31,8 @@ def _to_row(job: Job) -> JobRow:
         position=job.position,
         published=job.published,
         applicant_count=job.applicant_count,
+        company_size=job.company_size,
+        employees_on_linkedin=job.employees_on_linkedin,
         match_score=job.match_score,
         location=job.location,
         work_type=job.work_type,

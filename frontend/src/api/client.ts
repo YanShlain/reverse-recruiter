@@ -23,6 +23,8 @@ export interface JobRow {
   position: string;
   published: string;
   applicant_count?: string | null;
+  company_size?: string | null;
+  employees_on_linkedin?: number | null;
   match_score?: number | null;
   location: string;
   work_type: string;

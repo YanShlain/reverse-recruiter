@@ -70,7 +70,7 @@ export function PipelinePage() {
   };
 
   return (
-    <div className="page split">
+    <div className={selectedJob ? "page split with-details" : "page split"}>
       <div className="main-pane">
         <h1>Pipeline</h1>
         <nav className="subnav">
@@ -130,6 +130,7 @@ export function PipelinePage() {
       <DetailsPanel
         job={selectedJob}
         onUpdated={() => selectedJob && handlePositionClick(selectedJob)}
+        onClose={() => setSelectedJob(null)}
       />
     </div>
   );

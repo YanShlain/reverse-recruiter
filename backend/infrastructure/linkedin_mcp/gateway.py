@@ -410,6 +410,8 @@ class MockLinkedInGateway:
             url=f"https://www.linkedin.com/jobs/view/{job_id}",
             description=f"Looking for a {keywords} with Python and API experience.{extra}",
             easy_apply=idx % 3 == 0,
+            company_size=["51-200", "11-50", "10001+", "201-500", "1001-5000"][idx % 5],
+            employees_on_linkedin=[73, 24, 7046, 208, 1545][idx % 5],
         )
 
     async def ping(self) -> bool:

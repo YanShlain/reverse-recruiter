@@ -1,25 +1,29 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type PipelineJob } from "../api/client";
 
 interface Props {
   job: PipelineJob | null;
   onUpdated: () => void;
+  onClose: () => void;
 }
 
 const STAGES = ["applied", "screening", "interview", "offer", "hired", "withdrawn"];
 
-export function DetailsPanel({ job, onUpdated }: Props) {
+export function DetailsPanel({ job, onUpdated, onClose }: Props) {
   const [notes, setNotes] = useState("");
   const [withWhom, setWithWhom] = useState("");
   const [type, setType] = useState("other");
 
-  if (!job) {
-    return (
-      <div className="details-panel empty">
-        Select a position to view application details.
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!job) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [job, onClose]);
+
+  if (!job) return null;
 
   const addInterview = async () => {
     await api.addInterview(job.job_id, {
@@ -39,7 +43,16 @@ export function DetailsPanel({ job, onUpdated }: Props) {
   };
 
   return (
-    <div className="details-panel">
+    <div className="details-panel" data-testid="details-panel">
+      <button
+        className="close-btn"
+        data-testid="details-close"
+        aria-label="Close details"
+        title="Close (Esc)"
+        onClick={onClose}
+      >
+        ×
+      </button>
       <h3>
         {job.position} — {job.company}
       </h3>

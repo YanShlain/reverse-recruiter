@@ -42,7 +42,7 @@ textarea {
 
 .page.split {
   display: grid;
-  grid-template-rows: 1fr 40%;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr); /* a wide table scrolls instead of widening the page */
   height: calc(100vh - 52px);
 }
@@ -52,7 +52,12 @@ textarea {
   padding: 1rem 1.25rem;
 }
 
+.page.split.with-details {
+  grid-template-rows: minmax(0, 1fr) 40%;
+}
+
 .details-panel {
+  position: relative;
   border-top: 1px solid #e2e4e8;
   background: #fff;
   padding: 1rem 1.25rem;
@@ -269,4 +274,44 @@ button.primary {
 
 .table-scroll {
   overflow-x: auto;
+}
+
+.close-btn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.4em;
+  line-height: 1;
+  border: none;
+  background: none;
+  color: #556;
+}
+
+.close-btn:hover {
+  background: #eef0f4;
+  color: #1a1a1a;
+}
+
+.table-hint {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  font-size: 0.85em;
+  color: #778;
+  margin-bottom: 0.35rem;
+}
+
+.job-table th.draggable {
+  cursor: grab;
+}
+
+.job-table th.dragging {
+  opacity: 0.4;
+}
+
+.job-table th.drop-target {
+  box-shadow: inset 3px 0 0 #0b5fff;
 }

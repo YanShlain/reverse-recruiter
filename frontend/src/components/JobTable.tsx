@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { JobRow } from "../api/client";
 
 interface Props {
@@ -8,29 +8,16 @@ interface Props {
   onPositionClick: (job: JobRow) => void;
 }
 
-type SortKey =
-  | "company"
-  | "position"
-  | "published"
-  | "applicant_count"
-  | "match_score"
-  | "location"
-  | "work_type"
-  | "salary"
-  | "lifecycle_status";
 type SortDir = "asc" | "desc";
+type SortValue = number | string | null;
 
-const COLUMNS: { key: SortKey; label: string }[] = [
-  { key: "company", label: "Company" },
-  { key: "position", label: "Position" },
-  { key: "published", label: "Published" },
-  { key: "applicant_count", label: "Applicants" },
-  { key: "match_score", label: "Score" },
-  { key: "location", label: "Location" },
-  { key: "work_type", label: "Work type" },
-  { key: "salary", label: "Salary" },
-  { key: "lifecycle_status", label: "Status" },
-];
+interface Column {
+  key: string;
+  label: string;
+  render: (row: JobRow, onPositionClick: (job: JobRow) => void) => ReactNode;
+  /** Omitted = not sortable. */
+  sortValue?: (row: JobRow) => SortValue;
+}
 
 const UNIT_MINUTES: Record<string, number> = {
   minute: 1,
@@ -54,48 +41,144 @@ function firstNumber(text: string | null | undefined): number | null {
   return m ? Number(m[0].replace(/,/g, "")) : null;
 }
 
-function sortValue(row: JobRow, key: SortKey): number | string | null {
-  switch (key) {
-    case "published":
-      return publishedAgeMinutes(row.published);
-    case "applicant_count":
-      return firstNumber(row.applicant_count);
-    case "match_score":
-      return row.match_score ?? null;
-    default: {
-      const v = row[key];
-      return v ? String(v).toLowerCase() : null;
-    }
+const text = (v: string | null | undefined): SortValue => (v ? v.toLowerCase() : null);
+
+const COLUMNS: Column[] = [
+  { key: "company", label: "Company", render: (r) => r.company, sortValue: (r) => text(r.company) },
+  {
+    key: "position",
+    label: "Position",
+    render: (r, onClick) => (
+      <>
+        <button className="link-btn" onClick={() => onClick(r)}>
+          {r.position}
+        </button>
+        {r.already_applied && <span className="badge">Applied on LI</span>}
+      </>
+    ),
+    sortValue: (r) => text(r.position),
+  },
+  {
+    key: "published",
+    label: "Published",
+    render: (r) => r.published,
+    sortValue: (r) => publishedAgeMinutes(r.published),
+  },
+  {
+    key: "applicant_count",
+    label: "Applicants",
+    render: (r) => r.applicant_count || "",
+    sortValue: (r) => firstNumber(r.applicant_count),
+  },
+  {
+    key: "employees_on_linkedin",
+    label: "On LinkedIn",
+    render: (r) =>
+      r.employees_on_linkedin != null ? (
+        <span title={r.company_size ? `Company size: ${r.company_size} employees` : undefined}>
+          {r.employees_on_linkedin.toLocaleString()}
+        </span>
+      ) : r.company_size ? (
+        <span title="Company size">{r.company_size}</span>
+      ) : (
+        "—"
+      ),
+    sortValue: (r) => r.employees_on_linkedin ?? null,
+  },
+  {
+    key: "match_score",
+    label: "Score",
+    render: (r) => r.match_score?.toFixed(1) ?? "—",
+    sortValue: (r) => r.match_score ?? null,
+  },
+  { key: "location", label: "Location", render: (r) => r.location, sortValue: (r) => text(r.location) },
+  { key: "work_type", label: "Work type", render: (r) => r.work_type, sortValue: (r) => text(r.work_type) },
+  { key: "salary", label: "Salary", render: (r) => r.salary || "—", sortValue: (r) => text(r.salary === "—" ? null : r.salary) },
+  {
+    key: "lifecycle_status",
+    label: "Status",
+    render: (r) => r.lifecycle_status && <span className="badge">{r.lifecycle_status}</span>,
+    sortValue: (r) => text(r.lifecycle_status),
+  },
+  {
+    key: "url",
+    label: "URL",
+    render: (r) => (
+      <a href={r.url} target="_blank" rel="noreferrer">
+        Open
+      </a>
+    ),
+  },
+];
+
+const DEFAULT_ORDER = COLUMNS.map((c) => c.key);
+const BY_KEY = new Map(COLUMNS.map((c) => [c.key, c]));
+const ORDER_STORAGE_KEY = "rr.jobTable.columnOrder";
+
+/** Saved order, minus columns that no longer exist, plus new columns at their default spot. */
+function loadOrder(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ORDER_STORAGE_KEY) || "null");
+    if (!Array.isArray(saved)) return DEFAULT_ORDER;
+    const order = saved.filter((k): k is string => typeof k === "string" && BY_KEY.has(k));
+    DEFAULT_ORDER.forEach((k, i) => {
+      if (!order.includes(k)) order.splice(Math.min(i, order.length), 0, k);
+    });
+    return order;
+  } catch {
+    return DEFAULT_ORDER;
   }
 }
 
-function compareRows(a: JobRow, b: JobRow, key: SortKey, dir: SortDir): number {
-  const va = sortValue(a, key);
-  const vb = sortValue(b, key);
+function compareValues(va: SortValue, vb: SortValue, dir: SortDir): number {
   // Empty values always go last, whatever the direction.
   if (va === null && vb === null) return 0;
   if (va === null) return 1;
   if (vb === null) return -1;
-  const cmp = typeof va === "number" && typeof vb === "number"
-    ? va - vb
-    : String(va).localeCompare(String(vb));
+  const cmp =
+    typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb));
   return dir === "asc" ? cmp : -cmp;
 }
 
 export function JobTable({ rows, selected, onSelect, onPositionClick }: Props) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
+  const [sort, setSort] = useState<{ key: string; dir: SortDir } | null>(null);
+  const [order, setOrder] = useState<string[]>(loadOrder);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dropKey, setDropKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(order));
+    } catch {
+      /* storage unavailable: the order just isn't remembered */
+    }
+  }, [order]);
+
+  const columns = order.map((k) => BY_KEY.get(k)!);
+  const isDefaultOrder = order.join() === DEFAULT_ORDER.join();
 
   const sortedRows = useMemo(() => {
-    if (!sort) return rows; // server order: newest first, then score
-    return [...rows].sort((a, b) => compareRows(a, b, sort.key, sort.dir));
+    const col = sort && BY_KEY.get(sort.key);
+    if (!sort || !col?.sortValue) return rows; // server order: newest first, then score
+    const value = col.sortValue;
+    return [...rows].sort((a, b) => compareValues(value(a), value(b), sort.dir));
   }, [rows, sort]);
 
   // Click cycles: ascending -> descending -> original order.
-  const onHeaderClick = (key: SortKey) => {
+  const onHeaderClick = (key: string) => {
     setSort((s) => {
       if (!s || s.key !== key) return { key, dir: "asc" };
       if (s.dir === "asc") return { key, dir: "desc" };
       return null;
+    });
+  };
+
+  const moveColumn = (from: string, to: string) => {
+    if (from === to) return;
+    setOrder((prev) => {
+      const next = prev.filter((k) => k !== from);
+      next.splice(next.indexOf(to) + (prev.indexOf(from) < prev.indexOf(to) ? 1 : 0), 0, from);
+      return next;
     });
   };
 
@@ -112,71 +195,92 @@ export function JobTable({ rows, selected, onSelect, onPositionClick }: Props) {
   };
 
   return (
-    <table className="job-table">
-      <thead>
-        <tr>
-          <th>
-            <input
-              type="checkbox"
-              checked={rows.length > 0 && selected.size === rows.length}
-              onChange={toggleAll}
-            />
-          </th>
-          {COLUMNS.map((c) => {
-            const active = sort?.key === c.key;
-            return (
-              <th
-                key={c.key}
-                className="sortable"
-                data-testid={`sort-${c.key}`}
-                aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-                onClick={() => onHeaderClick(c.key)}
-                title="Click to sort"
-              >
-                {c.label}
-                <span className="sort-arrow">{active ? (sort.dir === "asc" ? " ▲" : " ▼") : " ↕"}</span>
-              </th>
-            );
-          })}
-          <th>URL</th>
-        </tr>
-      </thead>
-      <tbody>
-        {sortedRows.map((row) => (
-          <tr key={row.job_id} className={row.dimmed ? "dimmed" : ""}>
-            <td>
+    <>
+      <div className="table-hint">
+        Click a header to sort, drag it to reorder columns.
+        {!isDefaultOrder && (
+          <button className="link-btn" data-testid="reset-columns" onClick={() => setOrder(DEFAULT_ORDER)}>
+            Reset column order
+          </button>
+        )}
+      </div>
+      <table className="job-table">
+        <thead>
+          <tr>
+            <th>
               <input
                 type="checkbox"
-                checked={selected.has(row.job_id)}
-                onChange={() => toggle(row.job_id)}
+                checked={rows.length > 0 && selected.size === rows.length}
+                onChange={toggleAll}
               />
-            </td>
-            <td>{row.company}</td>
-            <td>
-              <button className="link-btn" onClick={() => onPositionClick(row)}>
-                {row.position}
-              </button>
-              {row.already_applied && <span className="badge">Applied on LI</span>}
-            </td>
-            <td>{row.published}</td>
-            <td>{row.applicant_count || ""}</td>
-            <td>{row.match_score?.toFixed(1) ?? "—"}</td>
-            <td>{row.location}</td>
-            <td>{row.work_type}</td>
-            <td>{row.salary || "—"}</td>
-            <td>
-              {row.lifecycle_status && (
-                <span className="badge">{row.lifecycle_status}</span>
-              )}
-            </td>
-            <td>
-              <a href={row.url} target="_blank" rel="noreferrer">
-                Open
-              </a>
-            </td>
+            </th>
+            {columns.map((c) => {
+              const active = sort?.key === c.key;
+              const classes = [
+                c.sortValue ? "sortable" : "",
+                "draggable",
+                dragKey === c.key ? "dragging" : "",
+                dropKey === c.key && dragKey !== c.key ? "drop-target" : "",
+              ];
+              return (
+                <th
+                  key={c.key}
+                  className={classes.filter(Boolean).join(" ")}
+                  data-testid={`col-${c.key}`}
+                  aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragKey(c.key);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", c.key);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropKey(c.key);
+                  }}
+                  onDragLeave={() => setDropKey((k) => (k === c.key ? null : k))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = e.dataTransfer.getData("text/plain") || dragKey;
+                    if (from) moveColumn(from, c.key);
+                    setDragKey(null);
+                    setDropKey(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragKey(null);
+                    setDropKey(null);
+                  }}
+                  onClick={c.sortValue ? () => onHeaderClick(c.key) : undefined}
+                  title={c.sortValue ? "Click to sort, drag to move" : "Drag to move"}
+                >
+                  {c.label}
+                  {c.sortValue && (
+                    <span className="sort-arrow">
+                      {active ? (sort.dir === "asc" ? " ▲" : " ▼") : " ↕"}
+                    </span>
+                  )}
+                </th>
+              );
+            })}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {sortedRows.map((row) => (
+            <tr key={row.job_id} className={row.dimmed ? "dimmed" : ""}>
+              <td>
+                <input
+                  type="checkbox"
+                  checked={selected.has(row.job_id)}
+                  onChange={() => toggle(row.job_id)}
+                />
+              </td>
+              {columns.map((c) => (
+                <td key={c.key}>{c.render(row, onPositionClick)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

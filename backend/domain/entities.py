@@ -1,8 +1,9 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from backend.domain.company_size import parse_company_size
 from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
 
 
@@ -14,7 +15,21 @@ class InterviewEvent(BaseModel):
     notes: str = ""
 
 
-class Job(BaseModel):
+class _CompanySizeMixin(BaseModel):
+    """Company size bucket and employees on LinkedIn, read from the posting text when absent."""
+
+    company_size: str | None = None
+    employees_on_linkedin: int | None = None
+
+    @model_validator(mode="after")
+    def _fill_company_size(self):
+        if self.company_size is None and self.employees_on_linkedin is None:
+            description = getattr(self, "description", "")
+            self.company_size, self.employees_on_linkedin = parse_company_size(description)
+        return self
+
+
+class Job(_CompanySizeMixin):
     job_id: str
     company: str = ""
     position: str = ""
@@ -32,7 +47,7 @@ class Job(BaseModel):
     progress_stage: ProgressStage | None = None
 
 
-class PipelineJob(BaseModel):
+class PipelineJob(_CompanySizeMixin):
     job_id: str
     company: str = ""
     position: str = ""
