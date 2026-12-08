@@ -252,6 +252,61 @@ async def test_edge_invariant_order_and_filters_hold_for_mixed_input():
     assert keys == sorted(keys)
 
 
+async def test_edge_every_returned_job_is_fetched_past_25():
+    """Every id LinkedIn returns is fetched; there is no 25-job cap (3 pages ~ 75 jobs)."""
+    specs = {f"j{i}": ("1 day ago", "Hybrid", 80.0) for i in range(75)}
+    svc, _, store = _make(specs)
+    got = await svc.run_search({"keywords": "x"})
+    assert len(got) == 75
+    assert len(store._jobs) == 75
+
+
+async def test_edge_duplicate_ids_across_pages_fetched_once():
+    svc, gw, _ = _make({"a": ("1 day ago", "Hybrid", 80.0)})
+    gw.search_jobs = lambda filters: _async(["a", "a"])
+    assert [j.job_id for j in await svc.run_search({"keywords": "x"})] == ["a"]
+
+
+async def _async(value):
+    return value
+
+
+async def test_example_chunks_report_progress_and_only_shown_jobs():
+    # 12 jobs, every third one below the score limit, chunks of 5
+    specs = {f"j{i:02}": ("1 day ago", "Hybrid", 10.0 if i % 3 == 0 else 80.0) for i in range(12)}
+    svc, _, store = _make(specs)
+    run = await svc.start({"keywords": "x", "min_match_score": 60})
+    chunks = [c async for c in svc.iter_chunks(run, chunk_size=5)]
+    assert [(c.processed, c.total) for c in chunks] == [(5, 12), (10, 12), (12, 12)]
+    shown = [j.job_id for c in chunks for j in c.jobs]
+    assert shown == [jid for jid, (_, _, s) in specs.items() if s >= 60]
+    assert len(store._jobs) == 12  # hidden jobs are still stored
+
+
+async def test_risk_failure_mid_stream_keeps_earlier_chunks():
+    """A LinkedIn failure after the first chunk raises, but the first chunk was already yielded."""
+    from backend.infrastructure.linkedin_mcp.client import McpClientError
+    from backend.services.search_service import SearchServiceError
+
+    specs = {f"j{i}": ("1 day ago", "Hybrid", 80.0) for i in range(8)}
+    svc, gw, _ = _make(specs)
+    original = gw.get_job_details
+
+    async def flaky(job_id):
+        if job_id == "j6":
+            raise McpClientError("boom", code="session_expired")
+        return await original(job_id)
+
+    gw.get_job_details = flaky
+    run = await svc.start({"keywords": "x"})
+    received = []
+    with pytest.raises(SearchServiceError) as exc:
+        async for c in svc.iter_chunks(run, chunk_size=5):
+            received.extend(j.job_id for j in c.jobs)
+    assert exc.value.code == "session_expired"
+    assert received == [f"j{i}" for i in range(5)]
+
+
 # --- mock data contract (the api task must meet this) ---------------------------------------
 
 _MOCK = {

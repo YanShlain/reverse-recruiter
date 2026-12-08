@@ -89,7 +89,7 @@ The default `MCP_BASE_URL` is `http://127.0.0.1:3001/mcp`.
 
 ### Speed
 
-The MCP server drives one browser and handles one tool call at a time, so job details can't be fetched in parallel. A first search of 25 jobs takes one to three minutes. Later searches are much faster: the profile is cached for 30 minutes, and job details already stored from an earlier search are reused instead of loaded again.
+The MCP server drives one browser and handles one tool call at a time, so job details can't be fetched in parallel. A first search takes one to three minutes per page of about 25 jobs, so the default of 3 pages can take several minutes; the UI shows results in chunks as they arrive. Later searches are much faster: the profile is cached for 30 minutes, and job details already stored from an earlier search are reused instead of loaded again.
 
 ## Docker Compose (backend + frontend)
 
@@ -171,7 +171,7 @@ curl -s -X POST http://localhost:8000/api/v1/session/ensure
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/search/` | Run job search (~25 results, ranked) |
+| POST | `/search/` | Run job search (~25 jobs per page, ranked; can stream in chunks) |
 | GET | `/search/saved` | List saved searches |
 | POST | `/search/saved` | Save current filter set (+ profile snapshot) |
 | POST | `/search/saved/{saved_id}/run` | Re-run a saved search |
@@ -192,9 +192,17 @@ curl -s -X POST http://localhost:8000/api/v1/search/ \
 | `max_days_old` | 1-365 or `null` | 7 |
 | `min_match_score` | 0-100 or `null` | 60 |
 | `work_type` | list of `"on-site"`, `"hybrid"`; `[]` or `null` = any | both |
-| `max_pages` | 1-5 | 1 |
+| `max_pages` | 1-5 | 3 |
 
-Jobs hidden by the filters are still stored in the pipeline. Results are sorted newest first, then by match score.
+Every job on the requested pages is fetched (about 25 per page). Jobs hidden by the filters are still stored in the pipeline. Results are sorted newest first, then by match score.
+
+**Streamed results.** Send `Accept: application/x-ndjson` to `POST /search/` or `POST /search/saved/{id}/run` to get results in chunks while jobs are still being fetched (the UI does this). Each line is one JSON event: `{"type":"start","total":N}`, then `{"type":"chunk","jobs":[...],"processed":k,"total":N}` every 5 jobs (only the jobs that pass the filters), then `{"type":"done"}` or `{"type":"error","error":code,"message":...}`. Failures before the first line (expired session, MCP down, invalid filters) are normal HTTP errors. Without that header the response is the usual JSON list.
+
+```bash
+curl -N -X POST http://localhost:8000/api/v1/search/ \
+  -H "Content-Type: application/json" -H "Accept: application/x-ndjson" \
+  -d "{\"keywords\":\"engineer\"}"
+```
 
 ```bash
 curl -s -X POST http://localhost:8000/api/v1/search/ \

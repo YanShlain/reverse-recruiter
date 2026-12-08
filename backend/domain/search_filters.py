@@ -19,7 +19,7 @@ class SearchFilters(BaseModel):
     max_days_old: Annotated[int, Field(ge=1, le=365)] | None = 7
     min_match_score: Annotated[float, Field(ge=0, le=100)] | None = 60
     work_type: list[WorkType] = ["on-site", "hybrid"]
-    max_pages: Annotated[int, Field(ge=1, le=5)] = 1
+    max_pages: Annotated[int, Field(ge=1, le=5)] = 3
 
     @field_validator("work_type", mode="before")
     @classmethod

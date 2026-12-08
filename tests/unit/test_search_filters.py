@@ -14,7 +14,7 @@ def test_example_defaults():
     assert f.max_days_old == 7
     assert f.min_match_score == 60
     assert set(f.work_type) == {"on-site", "hybrid"}
-    assert f.max_pages == 1
+    assert f.max_pages == 3
     assert f.location is None
 
 

@@ -1,20 +1,74 @@
 /** All UI traffic goes to the Python backend; never call LinkedIn MCP from the browser. */
 const BASE = import.meta.env.VITE_API_URL || "http://localhost:8000/api/v1";
 
+async function errorFrom(res: Response): Promise<Error> {
+  const err = await res.json().catch(() => ({ message: res.statusText }));
+  const d = err.detail;
+  const listMsg = Array.isArray(d)
+    ? d.map((e: { loc?: unknown[]; msg?: string }) => `${(e.loc ?? []).slice(1).join(".")}: ${e.msg ?? ""}`).join("; ")
+    : "";
+  return new Error(err.message || d?.message || listMsg || "Request failed");
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    const d = err.detail;
-    const listMsg = Array.isArray(d)
-      ? d.map((e: { loc?: unknown[]; msg?: string }) => `${(e.loc ?? []).slice(1).join(".")}: ${e.msg ?? ""}`).join("; ")
-      : "";
-    throw new Error(err.message || d?.message || listMsg || "Request failed");
-  }
+  if (!res.ok) throw await errorFrom(res);
   return res.json() as Promise<T>;
+}
+
+/** Progress of a streamed search: jobs fetched so far out of all LinkedIn returned. */
+export interface SearchProgress {
+  processed: number;
+  total: number;
+}
+
+type SearchEvent =
+  | { type: "start"; total: number }
+  | { type: "chunk"; jobs: JobRow[]; processed: number; total: number }
+  | { type: "done"; total: number }
+  | { type: "error"; error: string; message: string };
+
+/**
+ * Run a search that streams NDJSON. `onChunk` gets each batch of matching jobs as
+ * soon as the backend has fetched it. Resolves when the search is done; rejects on
+ * an HTTP error or an error event (chunks already received stay valid).
+ */
+async function streamSearch(
+  path: string,
+  body: Record<string, unknown> | undefined,
+  onChunk: (jobs: JobRow[], progress: SearchProgress) => void
+): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw await errorFrom(res);
+  if (!res.body) throw new Error("Search returned no data");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let done = false;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as SearchEvent;
+    if (event.type === "start") onChunk([], { processed: 0, total: event.total });
+    else if (event.type === "chunk") onChunk(event.jobs, { processed: event.processed, total: event.total });
+    else if (event.type === "error") throw new Error(event.message || "Search failed");
+    else if (event.type === "done") done = true;
+  };
+  for (;;) {
+    const { value, done: eof } = await reader.read();
+    if (eof) break;
+    buffer += value;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    lines.forEach(handle);
+  }
+  handle(buffer);
+  if (!done) throw new Error("Search was interrupted before it finished");
 }
 
 export interface JobRow {
@@ -81,6 +135,15 @@ export const api = {
     request<ProfileSnapshot>("/session/ensure", { method: "POST" }),
   search: (body: Record<string, unknown>) =>
     request<JobRow[]>("/search", { method: "POST", body: JSON.stringify(body) }),
+  searchStream: (
+    body: Record<string, unknown>,
+    onChunk: (jobs: JobRow[], progress: SearchProgress) => void
+  ) => streamSearch("/search/", body, onChunk),
+  runSavedStream: (
+    id: string,
+    useLlm: boolean,
+    onChunk: (jobs: JobRow[], progress: SearchProgress) => void
+  ) => streamSearch(`/search/saved/${id}/run?use_llm=${useLlm}`, undefined, onChunk),
   listSaved: () => request<SavedSearch[]>("/search/saved"),
   saveSearch: (name: string, filters: Record<string, unknown>) =>
     request<SavedSearch>("/search/saved", {

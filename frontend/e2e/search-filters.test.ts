@@ -22,13 +22,13 @@ test("defaults are shown and sent on Search (scenario 6)", async ({ page }) => {
   await expect(page.getByTestId("min-score")).toHaveValue("60");
   await expect(page.getByTestId("work-onsite")).toBeChecked();
   await expect(page.getByTestId("work-hybrid")).toBeChecked();
-  await expect(page.getByTestId("max-pages")).toHaveValue("1");
+  await expect(page.getByTestId("max-pages")).toHaveValue("3");
 
   const body = await searchAndCapture(page);
   expect(body.max_days_old).toBe(7);
   expect(body.min_match_score).toBe(60);
   expect(body.work_type).toEqual(["on-site", "hybrid"]);
-  expect(body.max_pages).toBe(1);
+  expect(body.max_pages).toBe(3);
 });
 
 test("every edited filter is sent", async ({ page }) => {
@@ -106,6 +106,39 @@ test("Search is disabled and says Searching while loading (FM-11, FM-13)", async
   release();
   await expect(page.getByTestId("search-button")).toBeEnabled();
   await expect(page.getByTestId("search-button")).toHaveText("Search");
+});
+
+test("streamed chunks stay on screen when the search fails midway", async ({ page }) => {
+  const row = (job_id: string, published: string, match_score: number) => ({
+    job_id,
+    company: `Co ${job_id}`,
+    position: `Pos ${job_id}`,
+    published,
+    location: "Tel Aviv",
+    work_type: "Hybrid",
+    url: `https://www.linkedin.com/jobs/view/${job_id}/`,
+    match_score,
+  });
+  const lines = [
+    { type: "start", total: 10 },
+    { type: "chunk", jobs: [row("2002", "3 days ago", 90), row("2001", "2 hours ago", 70)], processed: 5, total: 10 },
+    { type: "error", error: "linkedin_blocked", message: "LinkedIn showed a bot check" },
+  ];
+  await page.route(/\/api\/v1\/search\/?$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    expect(route.request().headers()["accept"]).toContain("application/x-ndjson");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/x-ndjson",
+      body: lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+    });
+  });
+  await page.getByTestId("search-button").click();
+  const rows = page.getByTestId("results-table").locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("2001"); // newest first
+  await expect(page.locator(".error")).toContainText("bot check");
+  await expect(page.getByTestId("search-button")).toBeEnabled();
 });
 
 test("an API failure shows the error banner (FM-11)", async ({ page }) => {

@@ -1,9 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, type JobRow, type SearchFilters } from "../api/client";
+import { api, type JobRow, type SearchFilters, type SearchProgress } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
-import { JobTable } from "../components/JobTable";
+import { JobTable, publishedAgeMinutes } from "../components/JobTable";
 import { openJobUrls } from "../utils/applyBatch";
+
+/** Whole days, as the backend counts them ("5 hours ago" is 0). */
+function ageDays(row: JobRow): number | null {
+  const m = publishedAgeMinutes(row.published);
+  return m === null ? null : Math.floor(m / 1440);
+}
+
+/** Same order as the backend: newest first (unknown age last), then best match. */
+function sortRows(rows: JobRow[]): JobRow[] {
+  return [...rows].sort((a, b) => {
+    const da = ageDays(a);
+    const db = ageDays(b);
+    if ((da === null) !== (db === null)) return da === null ? 1 : -1;
+    if (da !== db) return (da ?? 0) - (db ?? 0);
+    return (b.match_score ?? 0) - (a.match_score ?? 0);
+  });
+}
 
 const DEFAULT_KEYWORDS =
   '("Software Engineer" OR "AI Engineer" OR "Staff Engineer" OR "Tech Lead" OR "Backend" OR ' +
@@ -20,13 +37,14 @@ export function SearchPage() {
   const [minScore, setMinScore] = useState("60");
   const [onsite, setOnsite] = useState(true);
   const [hybrid, setHybrid] = useState(true);
-  const [maxPages, setMaxPages] = useState("1");
+  const [maxPages, setMaxPages] = useState("3");
   const [useLlm, setUseLlm] = useState(false);
   const [rows, setRows] = useState<JobRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
 
   // Ticks while a search runs; keeps the final duration on screen afterwards.
@@ -61,23 +79,33 @@ export function SearchPage() {
     max_pages: numOrNull(maxPages) ?? 1,
   };
 
-  const runSearch = async () => {
+  /** Rows appear chunk by chunk while the backend fetches jobs; the table stays sorted. */
+  const runStreamed = async (
+    start: (onChunk: (jobs: JobRow[], p: SearchProgress) => void) => Promise<void>,
+    failure: string
+  ) => {
     setLoading(true);
     setError(null);
+    setProgress(null);
+    setRows([]);
+    setSelected(new Set());
     try {
-      await api.ensureSession();
-      const result = await api.search({
-        ...filters,
-        use_llm: useLlm,
+      await start((jobs, p) => {
+        setProgress(p);
+        if (jobs.length) setRows((prev) => sortRows([...prev, ...jobs]));
       });
-      setRows(result);
-      setSelected(new Set());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Search failed");
+      setError(e instanceof Error ? e.message : failure);
     } finally {
       setLoading(false);
     }
   };
+
+  const runSearch = () =>
+    runStreamed(async (onChunk) => {
+      await api.ensureSession();
+      await api.searchStream({ ...filters, use_llm: useLlm }, onChunk);
+    }, "Search failed");
 
   const applyMutation = useMutation({
     mutationFn: async () => {
@@ -120,6 +148,11 @@ export function SearchPage() {
               <div data-testid="search-elapsed" className={loading ? "running" : ""}>
                 {loading ? "Searching… " : "Search took "}
                 {(elapsedMs / 1000).toFixed(1)}s
+              </div>
+            )}
+            {loading && progress && (
+              <div data-testid="search-progress">
+                Checked {progress.processed} of {progress.total} jobs · {rows.length} shown
               </div>
             )}
             {elapsedMs !== null && !loading && (
@@ -241,17 +274,10 @@ export function SearchPage() {
             {savedQuery.data.map((s) => (
               <button
                 key={s.id}
-                onClick={async () => {
-                  setLoading(true);
-                  try {
-                    const result = await api.runSaved(s.id, useLlm);
-                    setRows(result);
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : "Run failed");
-                  } finally {
-                    setLoading(false);
-                  }
-                }}
+                disabled={loading}
+                onClick={() =>
+                  runStreamed((onChunk) => api.runSavedStream(s.id, useLlm, onChunk), "Run failed")
+                }
               >
                 {s.name}
               </button>
