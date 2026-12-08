@@ -71,15 +71,20 @@ const COLUMNS: Column[] = [
     sortValue: (r) => firstNumber(r.applicant_count),
   },
   {
+    key: "company_size",
+    label: "Company size",
+    render: (r) => r.company_size || "—",
+    // "201-500" and "10,001+" sort by their lower bound.
+    sortValue: (r) => firstNumber(r.company_size),
+  },
+  {
     key: "employees_on_linkedin",
-    label: "On LinkedIn",
+    label: "Employees",
     render: (r) =>
       r.employees_on_linkedin != null ? (
-        <span title={r.company_size ? `Company size: ${r.company_size} employees` : undefined}>
+        <span title="Members who list this company as their employer on LinkedIn">
           {r.employees_on_linkedin.toLocaleString()}
         </span>
-      ) : r.company_size ? (
-        <span title="Company size">{r.company_size}</span>
       ) : (
         "—"
       ),

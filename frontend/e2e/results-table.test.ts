@@ -14,15 +14,15 @@ test.beforeEach(async ({ page }) => {
   await expect(table(page).locator("tbody tr")).toHaveCount(2);
 });
 
-test("On LinkedIn column shows the employee count with the size bucket as a tooltip", async ({ page }) => {
+test("Employees and Company size columns show the LinkedIn count and the size bucket", async ({ page }) => {
   const cols = await headers(page);
-  const idx = cols.indexOf("On LinkedIn") + 1; // + the checkbox column
-  const cell = table(page).locator("tbody tr").nth(0).locator("td").nth(idx);
-  await expect(cell).toHaveText("73");
-  await expect(cell.locator("span")).toHaveAttribute("title", /51-200 employees/);
+  const row = table(page).locator("tbody tr").nth(0);
+  // + 1 for the checkbox column
+  await expect(row.locator("td").nth(cols.indexOf("Employees") + 1)).toHaveText("73");
+  await expect(row.locator("td").nth(cols.indexOf("Company size") + 1)).toHaveText("51-200");
 });
 
-test("On LinkedIn sorts numerically", async ({ page }) => {
+test("Employees sorts numerically", async ({ page }) => {
   await page.getByTestId("col-employees_on_linkedin").click(); // ascending
   const rows = table(page).locator("tbody tr");
   await expect(rows.nth(0)).toContainText("1001"); // 73
