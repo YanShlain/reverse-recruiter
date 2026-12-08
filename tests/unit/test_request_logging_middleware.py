@@ -26,7 +26,7 @@ def test_request_logging_middleware_logs_post_body(caplog):
     with TestClient(app) as client:
         client.post(
             "/api/v1/search/",
-            json={"keywords": "engineer", "use_llm": False},
+            json={"keywords": "engineer"},
         )
     messages = [r.message for r in caplog.records if r.name == "backend.api.middleware.request_logging"]
     assert any(

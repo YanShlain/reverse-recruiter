@@ -139,20 +139,15 @@ export const api = {
     body: Record<string, unknown>,
     onChunk: (jobs: JobRow[], progress: SearchProgress) => void
   ) => streamSearch("/search/", body, onChunk),
-  runSavedStream: (
-    id: string,
-    useLlm: boolean,
-    onChunk: (jobs: JobRow[], progress: SearchProgress) => void
-  ) => streamSearch(`/search/saved/${id}/run?use_llm=${useLlm}`, undefined, onChunk),
+  runSavedStream: (id: string, onChunk: (jobs: JobRow[], progress: SearchProgress) => void) =>
+    streamSearch(`/search/saved/${id}/run`, undefined, onChunk),
   listSaved: () => request<SavedSearch[]>("/search/saved"),
   saveSearch: (name: string, filters: Record<string, unknown>) =>
     request<SavedSearch>("/search/saved", {
       method: "POST",
       body: JSON.stringify({ name, filters }),
     }),
-  runSaved: (id: string, useLlm: boolean) =>
-    request<JobRow[]>(`/search/saved/${id}/run?use_llm=${useLlm}`, { method: "POST" }),
-  getSettings: () => request<{ use_llm_scoring: boolean }>("/search/settings"),
+  runSaved: (id: string) => request<JobRow[]>(`/search/saved/${id}/run`, { method: "POST" }),
   apply: (jobIds: string[]) =>
     request<{ jobs: { job_id: string; url: string; dimmed?: boolean }[] }>("/apply", {
       method: "POST",

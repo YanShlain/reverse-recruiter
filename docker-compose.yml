@@ -27,7 +27,6 @@ services:
       MCP_BASE_URL: ${MCP_BASE_URL:-http://host.docker.internal:3001/mcp}
       MCP_TOKEN: ${MCP_TOKEN:-}
       MOCK_MCP: ${MOCK_MCP:-true}
-      LLM_API_KEY: ${LLM_API_KEY:-}
       LOG_LEVEL: info
 
   frontend:

@@ -134,7 +134,6 @@ Every inbound REST call is logged by backend request middleware (`API request` /
 | `MCP_BASE_URL` | `http://127.0.0.1:3001/mcp` (Compose: `http://host.docker.internal:3001/mcp`) | MCP endpoint |
 | `MCP_TOKEN` | empty | Bearer token, needed when the MCP server listens on a non-loopback host |
 | `DATA_DIR` | `/app/data` | JSON persistence (`./data` volume) |
-| `LLM_API_KEY` | empty | Optional LLM scoring when `use_llm=true` |
 | `LOG_LEVEL` | `info` | Backend log level |
 
 ---
@@ -175,14 +174,13 @@ curl -s -X POST http://localhost:8000/api/v1/session/ensure
 | GET | `/search/saved` | List saved searches |
 | POST | `/search/saved` | Save current filter set (+ profile snapshot) |
 | POST | `/search/saved/{saved_id}/run` | Re-run a saved search |
-| GET | `/search/settings` | UI settings (e.g. LLM toggle) |
 
 **Run search** — body fields mirror MCP `search_jobs` (see [docs/original_requirements.md](docs/original_requirements.md)):
 
 ```bash
 curl -s -X POST http://localhost:8000/api/v1/search/ \
   -H "Content-Type: application/json" \
-  -d "{\"keywords\":\"python developer\",\"location\":\"Remote\",\"easy_apply\":false,\"use_llm\":false}"
+  -d "{\"keywords\":\"python developer\",\"location\":\"Remote\",\"easy_apply\":false}"
 ```
 
 **Search filters** (design, walkthrough and progress: [docs/search-filters/](docs/search-filters/)). The same filters apply to saved searches. An omitted field gets its default; an explicit `null` means no restriction (except `max_pages`). Invalid values return 422.
@@ -221,13 +219,7 @@ curl -s -X POST http://localhost:8000/api/v1/search/saved \
   -H "Content-Type: application/json" \
   -d "{\"name\":\"Remote Python\",\"filters\":{\"keywords\":\"python\",\"location\":\"Remote\"}}"
 
-curl -s -X POST "http://localhost:8000/api/v1/search/saved/SAVED_ID/run?use_llm=false"
-```
-
-**Settings:**
-
-```bash
-curl -s http://localhost:8000/api/v1/search/settings
+curl -s -X POST "http://localhost:8000/api/v1/search/saved/SAVED_ID/run"
 ```
 
 ### Apply
@@ -305,7 +297,7 @@ Interview types: `phone`, `video`, `onsite`, `technical`, `behavioral`, `other`.
 curl -s http://localhost:8000/api/v1/health
 curl -s -X POST http://localhost:8000/api/v1/search/ \
   -H "Content-Type: application/json" \
-  -d "{\"keywords\":\"engineer\",\"use_llm\":false}"
+  -d "{\"keywords\":\"engineer\"}"
 # Use job_id values from the JSON array, then:
 curl -s -X POST http://localhost:8000/api/v1/apply \
   -H "Content-Type: application/json" \

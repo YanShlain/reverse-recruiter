@@ -326,7 +326,7 @@ class McpLinkedInGateway:
         return profile
 
     async def search_jobs(self, filters: dict) -> list[str]:
-        args = {k: v for k, v in filters.items() if v is not None and k != "use_llm"}
+        args = {k: v for k, v in filters.items() if v is not None}
         args.setdefault("max_pages", 1)
         try:
             result = await self._client.call_tool("search_jobs", args)

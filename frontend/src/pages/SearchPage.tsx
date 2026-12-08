@@ -38,7 +38,6 @@ export function SearchPage() {
   const [onsite, setOnsite] = useState(true);
   const [hybrid, setHybrid] = useState(true);
   const [maxPages, setMaxPages] = useState("3");
-  const [useLlm, setUseLlm] = useState(false);
   const [rows, setRows] = useState<JobRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
@@ -62,11 +61,6 @@ export function SearchPage() {
   const savedQuery = useQuery({
     queryKey: ["saved"],
     queryFn: api.listSaved,
-  });
-
-  const settingsQuery = useQuery({
-    queryKey: ["settings"],
-    queryFn: api.getSettings,
   });
 
   const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v));
@@ -104,7 +98,7 @@ export function SearchPage() {
   const runSearch = () =>
     runStreamed(async (onChunk) => {
       await api.ensureSession();
-      await api.searchStream({ ...filters, use_llm: useLlm }, onChunk);
+      await api.searchStream({ ...filters }, onChunk);
     }, "Search failed");
 
   const applyMutation = useMutation({
@@ -241,19 +235,6 @@ export function SearchPage() {
                 </label>
               </div>
             </div>
-            <div className="field">
-              <span>Scoring</span>
-              <div className="checks">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={useLlm || !!settingsQuery.data?.use_llm_scoring}
-                    onChange={(e) => setUseLlm(e.target.checked)}
-                  />
-                  LLM scoring
-                </label>
-              </div>
-            </div>
             <div className="actions">
               <button data-testid="search-button" className="primary" onClick={runSearch} disabled={loading}>
                 {loading ? "Searching…" : "Search"}
@@ -276,7 +257,7 @@ export function SearchPage() {
                 key={s.id}
                 disabled={loading}
                 onClick={() =>
-                  runStreamed((onChunk) => api.runSavedStream(s.id, useLlm, onChunk), "Run failed")
+                  runStreamed((onChunk) => api.runSavedStream(s.id, onChunk), "Run failed")
                 }
               >
                 {s.name}

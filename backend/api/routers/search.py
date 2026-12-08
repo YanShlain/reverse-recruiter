@@ -6,20 +6,10 @@ from pydantic import ValidationError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from backend.api.dependencies import (
-    get_saved_search_service,
-    get_search_service,
-    get_settings_store,
-)
-from backend.api.models import (
-    JobRow,
-    SavedSearchCreateRequest,
-    SearchRequest,
-    SettingsResponse,
-)
+from backend.api.dependencies import get_saved_search_service, get_search_service
+from backend.api.models import JobRow, SavedSearchCreateRequest, SearchRequest
 from backend.domain.entities import Job
 from backend.domain.search_filters import SearchFilters
-from backend.infrastructure.json.settings_store import JsonSettingsStore
 from backend.services.saved_search_service import SavedSearchService
 from backend.services.search_service import SearchService, SearchServiceError
 
@@ -103,17 +93,14 @@ async def _stream(svc: SearchService, filters: dict, profile=None) -> StreamingR
 @router.post("/", response_model=list[JobRow])
 async def run_search(body: SearchRequest, request: Request):
     """Plain JSON by default; with `Accept: application/x-ndjson` results stream in chunks."""
-    svc = get_search_service(body.use_llm)
-    filters = body.model_dump(exclude={"use_llm"})
+    svc = get_search_service()
+    filters = body.model_dump()
     if _wants_stream(request):
-        response = await _stream(svc, filters)
-        await get_settings_store().update({"use_llm_scoring": body.use_llm})
-        return response
+        return await _stream(svc, filters)
     try:
-        jobs = await svc.run_search(filters, use_llm=body.use_llm)
+        jobs = await svc.run_search(filters)
     except SearchServiceError as e:
         raise _http_error(e) from e
-    await get_settings_store().update({"use_llm_scoring": body.use_llm})
     return [_to_row(j) for j in jobs]
 
 
@@ -141,22 +128,14 @@ async def save_search(
 
 
 @router.post("/saved/{saved_id}/run", response_model=list[JobRow])
-async def run_saved(saved_id: str, request: Request, use_llm: bool = False):
+async def run_saved(saved_id: str, request: Request):
     """Same response formats as `POST /search/`."""
-    svc = get_search_service(use_llm)
+    svc = get_search_service()
     try:
         if _wants_stream(request):
             filters, profile = await svc.saved_filters(saved_id)
             return await _stream(svc, filters, profile)
-        jobs = await svc.run_saved(saved_id, use_llm=use_llm)
+        jobs = await svc.run_saved(saved_id)
     except SearchServiceError as e:
         raise _http_error(e) from e
     return [_to_row(j) for j in jobs]
-
-
-@router.get("/settings", response_model=SettingsResponse)
-async def get_settings(
-    store: JsonSettingsStore = Depends(get_settings_store),
-) -> SettingsResponse:
-    data = await store.get()
-    return SettingsResponse(use_llm_scoring=data.get("use_llm_scoring", False))

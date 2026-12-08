@@ -14,7 +14,7 @@ def test_saved_search_create_list_and_run(client):
     ids = [s["id"] for s in list_resp.json()]
     assert saved_id in ids
 
-    run_resp = client.post(f"/api/v1/search/saved/{saved_id}/run", params={"use_llm": False})
+    run_resp = client.post(f"/api/v1/search/saved/{saved_id}/run")
     assert run_resp.status_code == 200
     rows = run_resp.json()
     assert len(rows) >= 1

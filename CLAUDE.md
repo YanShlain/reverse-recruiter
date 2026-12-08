@@ -14,8 +14,8 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Lifecycle / progress / interview rules | `backend/services/pipeline_service.py`; states in `backend/domain/enums.py` |
 | Entities (`Job`, `PipelineJob`, `ProfileSnapshot`, `SavedSearch`) | `backend/domain/entities.py`; interfaces in `domain/gateways.py`, `domain/repositories.py` |
 | How LinkedIn page text becomes data | `backend/infrastructure/linkedin_mcp/gateway.py` (parsers + `MockLinkedInGateway`); MCP protocol in `client.py` |
-| Match score | `backend/infrastructure/scoring/rules_scorer.py` (default), `llm_scorer.py` |
-| Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`, `saved_searches.json`, `settings.json` (git-ignored `data/`) |
+| Match score | `backend/infrastructure/scoring/rules_scorer.py` (the only scorer; LLM scoring was removed) |
+| Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`, `saved_searches.json` (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
 | UI pages | `frontend/src/pages/SearchPage.tsx` (search form, saved searches, apply), `PipelinePage.tsx` (pipeline, confirm) |
 | UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (status, progress, interviews); routes `/` and `/pipeline` in `App.tsx` |
@@ -24,9 +24,9 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Tests | `tests/unit/` (parsers, scorer, services, MCP client, middleware), `tests/integration/test_api_*.py` (one file per router); fixtures in `tests/conftest.py` |
 | Requirements / architecture / endpoint docs | `docs/original_requirements.md`, `plan.md`, `README.md` |
 
-Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ensure`, `POST /search/`, `GET|POST /search/saved`, `POST /search/saved/{id}/run`, `GET /search/settings`, `POST /apply`, `GET /pipeline`, `POST /pipeline/confirm`, `GET|PATCH /pipeline/{job_id}`, `POST /pipeline/{job_id}/interviews`, `PATCH|DELETE /pipeline/{job_id}/interviews/{event_id}`.
+Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ensure`, `POST /search/`, `GET|POST /search/saved`, `POST /search/saved/{id}/run`, `POST /apply`, `GET /pipeline`, `POST /pipeline/confirm`, `GET|PATCH /pipeline/{job_id}`, `POST /pipeline/{job_id}/interviews`, `PATCH|DELETE /pipeline/{job_id}/interviews/{event_id}`.
 
-Search filters accepted by `POST /search/` (`SearchRequest` extends `SearchFilters` in `domain/search_filters.py`): `keywords`, `location`, `max_days_old` (default 7, null = any), `min_match_score` (default 60, null = any), `work_type` (list of `on-site`/`hybrid`, default both, `[]` = any), `max_pages` (1-5, default 3), `use_llm`, plus pass-through `job_type`, `experience_level`, `easy_apply`, `sort_by`. Age, score and work type are post-filters in `SearchService.run_search` (every scored job is still stored in the pipeline); results sort newest first, then score. `max_days_old` is also mapped to the MCP `date_posted` bucket. Saved searches validate their filters the same way (422 `invalid_filters` on run if the stored values are bad). `scripts/mcp_list_search_tool.py` prints the MCP tool's input schema from a live server.
+Search filters accepted by `POST /search/` (`SearchRequest` extends `SearchFilters` in `domain/search_filters.py`): `keywords`, `location`, `max_days_old` (default 7, null = any), `min_match_score` (default 60, null = any), `work_type` (list of `on-site`/`hybrid`, default both, `[]` = any), `max_pages` (1-5, default 3), plus pass-through `job_type`, `experience_level`, `easy_apply`, `sort_by`. Age, score and work type are post-filters in `SearchService.run_search` (every scored job is still stored in the pipeline); results sort newest first, then score. `max_days_old` is also mapped to the MCP `date_posted` bucket. Saved searches validate their filters the same way (422 `invalid_filters` on run if the stored values are bad). `scripts/mcp_list_search_tool.py` prints the MCP tool's input schema from a live server.
 
 Company size: `Job`/`PipelineJob` carry `company_size` (bucket like `201-500`) and `employees_on_linkedin`, parsed from the posting's "About the company" block by `domain/company_size.py` (filled automatically from `description`, so stored jobs get them without a refetch). LinkedIn's 2-year headcount trend is Premium-only on the company Insights tab, which the MCP server does not read. The results table (`JobTable.tsx`) sorts by header click and reorders columns by drag (order saved in `localStorage` key `rr.jobTable.columnOrder`).
 
@@ -92,7 +92,7 @@ $env:MOCK_MCP="false"; uv run uvicorn backend.main:app --host 127.0.0.1 --port 8
 - Verify with `GET /api/v1/ready` (`"mcp": true`) and `POST /api/v1/session/ensure`.
 - On Windows, killing the uvicorn reloader can leave an orphaned worker still serving :8000 with old code/settings. If behavior looks stale, check which process and folder owns the port.
 
-Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LLM_API_KEY`, `LLM_MODEL`, `LOG_LEVEL` (`backend/config.py`).
+Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LOG_LEVEL` (`backend/config.py`).
 
 ## Architecture
 
@@ -106,7 +106,7 @@ Backend is layered (`backend/`):
   - `linkedin_mcp/client.py`: a hand-rolled streamable-HTTP MCP client (initialize handshake, SSE parsing, reconnect on a 404 session, `isError` raised as `McpClientError`).
   - `linkedin_mcp/gateway.py`: `McpLinkedInGateway` parses the server's **page-text** output (profile sections, job-posting sections) into entities, and detects bot checks and session errors. `MockLinkedInGateway` returns canned data.
   - `json/`: JSON-file stores under `DATA_DIR`, all written through `atomic.write_json_atomic`.
-  - `scoring/`: `RulesMatchScorer` (whole-phrase skill matching) and `LlmMatchScorer` (falls back to rules).
+  - `scoring/`: `RulesMatchScorer` (whole-phrase skill matching), the only scorer.
 - `api/`: FastAPI routers, request/response models, and `RequestLoggingMiddleware`. `api/dependencies.py` is the composition root: `lru_cache` singletons pick mock vs real gateway from `settings.mock_mcp`. Any new cached dependency **must** be added to `reset_dependencies()`, or tests will leak state between runs.
 
 Error flow: `McpClientError.code` (`session_expired`, `linkedin_blocked`, …) is mapped by services to `SearchServiceError` / `PipelineServiceError`, then by routers to HTTP responses of the form `{"detail": {"error": code, "message": ...}}` (`mcp_unavailable` → 503, `session_expired` → 401, `not_found` → 404).

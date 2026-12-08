@@ -1,7 +1,7 @@
 def test_search_apply_pipeline_flow(client):
     search_resp = client.post(
         "/api/v1/search/",
-        json={"keywords": "engineer", "use_llm": False},
+        json={"keywords": "engineer"},
     )
     assert search_resp.status_code == 200
     rows = search_resp.json()
@@ -27,11 +27,9 @@ def test_search_apply_pipeline_flow(client):
     assert all(j["lifecycle_status"] == "submitted" for j in confirmed)
 
 
-def test_search_settings(client):
-    client.post("/api/v1/search/", json={"keywords": "engineer", "use_llm": True})
-    settings_resp = client.get("/api/v1/search/settings")
-    assert settings_resp.status_code == 200
-    assert settings_resp.json()["use_llm_scoring"] is True
+def test_search_settings_endpoint_is_gone(client):
+    """LLM scoring was removed, and with it the settings endpoint that only stored its toggle."""
+    assert client.get("/api/v1/search/settings").status_code in (404, 405)
 
 
 def test_session_ensure(client):

@@ -18,7 +18,6 @@ class SearchRequest(SearchFilters):
     experience_level: str | None = None
     easy_apply: bool = False
     sort_by: str | None = None
-    use_llm: bool = False
 
 
 class JobRow(BaseModel):
@@ -76,7 +75,3 @@ class InterviewUpdateRequest(BaseModel):
 class SavedSearchCreateRequest(BaseModel):
     name: str = ""
     filters: dict[str, Any]
-
-
-class SettingsResponse(BaseModel):
-    use_llm_scoring: bool = False

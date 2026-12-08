@@ -95,8 +95,13 @@ def test_edge_unknown_keys_ignored():
 
 
 def test_example_search_request_extends_filters():
-    r = SearchRequest(keywords="x", use_llm=True, job_type="F", sort_by="date")
-    assert r.use_llm is True
+    r = SearchRequest(keywords="x", job_type="F", sort_by="date")
     assert r.job_type == "F"
     assert r.max_days_old == 7
     assert "date_posted" not in SearchRequest.model_fields
+
+
+def test_edge_old_use_llm_key_is_ignored():
+    """Old clients and saved files may still send use_llm; it is dropped, never forwarded."""
+    r = SearchRequest.model_validate({"keywords": "x", "use_llm": True})
+    assert "use_llm" not in r.model_dump()

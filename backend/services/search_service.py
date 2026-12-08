@@ -118,9 +118,7 @@ class SearchService:
         self._scorer = scorer
         self._pipeline = pipeline
 
-    async def run_search(
-        self, filters: dict, use_llm: bool = False, profile: ProfileSnapshot | None = None
-    ) -> list[Job]:
+    async def run_search(self, filters: dict, profile: ProfileSnapshot | None = None) -> list[Job]:
         """Whole search in one call: every chunk collected, then sorted."""
         run = await self.start(filters, profile)
         shown: list[Job] = []
@@ -179,9 +177,9 @@ class SearchService:
             return None
         return Job.model_validate(stored.model_dump(include=set(Job.model_fields)))
 
-    async def run_saved(self, saved_search_id: str, use_llm: bool = False) -> list[Job]:
+    async def run_saved(self, saved_search_id: str) -> list[Job]:
         filters, profile = await self.saved_filters(saved_search_id)
-        return await self.run_search(filters, use_llm=use_llm, profile=profile)
+        return await self.run_search(filters, profile=profile)
 
     async def saved_filters(self, saved_search_id: str) -> tuple[dict, ProfileSnapshot | None]:
         """A saved search's filters, re-validated (the file may be hand-edited), and its profile."""

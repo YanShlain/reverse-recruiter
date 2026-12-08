@@ -31,7 +31,7 @@ def client():
 def search_job_ids(client):
     resp = client.post(
         "/api/v1/search/",
-        json={"keywords": "engineer", "use_llm": False},
+        json={"keywords": "engineer"},
     )
     assert resp.status_code == 200
     rows = resp.json()
