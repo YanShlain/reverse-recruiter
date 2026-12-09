@@ -365,10 +365,36 @@ class McpLinkedInGateway:
         return await self._client.ping()
 
 
+def _mock_insights(growth: str) -> str:
+    return (
+        "Exclusive Job Seeker Insights about the company\n\n"
+        f"Total employees\n\n{growth}\n\nCompany-wide\n\n2 year growth\n"
+    )
+
+
 class MockLinkedInGateway:
     """Development gateway when MCP is unavailable."""
 
     _JOB_IDS = ["1001", "1002", "1003", "1004", "1005"]
+
+    # Premium insights text per job (1003 has none: the upsell shown to non-Premium accounts).
+    # No profile skill words in here, so match scores stay unchanged.
+    _UPSELL = (
+        "Job search faster with Premium | Access company insights like strategic priorities, "
+        "headcount growth and more"
+    )
+
+    _INSIGHTS = {
+        "1001": (
+            "Exclusive Job Seeker Insights about the company\n\n"
+            "Hiring & headcount\nThe company grew with 63% employee percentage difference\n\n"
+            "Total employees\n\n88%\n\nCompany-wide\n\n2 year growth\n\n"
+            "69%\n\nEngineering\n\n2 year growth\n"
+        ),
+        "1002": _mock_insights("10%"),
+        "1004": _mock_insights("−12%"),
+        "1005": _mock_insights("30%"),
+    }
 
     async def ensure_session(self) -> None:
         return
@@ -408,7 +434,10 @@ class MockLinkedInGateway:
             work_type=work_type,
             salary="$120,000 - $160,000" if idx % 2 == 0 else None,
             url=f"https://www.linkedin.com/jobs/view/{job_id}",
-            description=f"Looking for a {keywords} with Python and API experience.{extra}",
+            description=(
+                f"Looking for a {keywords} with Python and API experience.{extra}"
+                f"\n\n{self._INSIGHTS[job_id] if job_id in self._INSIGHTS else self._UPSELL}"
+            ),
             easy_apply=idx % 3 == 0,
             company_size=["51-200", "11-50", "10001+", "201-500", "1001-5000"][idx % 5],
             employees_on_linkedin=[73, 24, 7046, 208, 1545][idx % 5],

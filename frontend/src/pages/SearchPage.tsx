@@ -126,9 +126,10 @@ export function SearchPage() {
     setSelectedJob(job);
     try {
       const full = await api.getJob(job.job_id);
-      setSelectedJob(full);
+      // Ignore a late response if the panel was closed or switched meanwhile.
+      setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? full : prev));
     } catch {
-      setSelectedJob(job);
+      setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? job : prev));
     }
   };
 

@@ -1,8 +1,10 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
+from backend.config import settings
+from backend.domain.company_growth import is_fast_growing, parse_company_growth
 from backend.domain.company_size import parse_company_size
 from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
 
@@ -16,17 +18,26 @@ class InterviewEvent(BaseModel):
 
 
 class _CompanySizeMixin(BaseModel):
-    """Company size bucket and employees on LinkedIn, read from the posting text when absent."""
+    """Company size, employees on LinkedIn and 2-year headcount growth, read from the posting
+    text when absent. `fast_growing` is derived at access time from the current threshold."""
 
     company_size: str | None = None
     employees_on_linkedin: int | None = None
+    headcount_growth_pct: float | None = None
 
     @model_validator(mode="after")
     def _fill_company_size(self):
+        description = getattr(self, "description", "")
         if self.company_size is None and self.employees_on_linkedin is None:
-            description = getattr(self, "description", "")
             self.company_size, self.employees_on_linkedin = parse_company_size(description)
+        if self.headcount_growth_pct is None:
+            self.headcount_growth_pct = parse_company_growth(description)
         return self
+
+    @computed_field
+    @property
+    def fast_growing(self) -> bool:
+        return is_fast_growing(self.headcount_growth_pct, settings.fast_growing_threshold_pct)
 
 
 class Job(_CompanySizeMixin):

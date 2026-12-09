@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from backend.domain.company_growth import has_premium_insights
 from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
 from backend.domain.gateways import ILinkedInGateway, IMatchScorer
 from backend.domain.repositories import IJobStore, ISavedSearchStore
@@ -159,7 +160,11 @@ class SearchService:
             for start in range(0, total, chunk_size):
                 batch: list[Job] = []
                 for job_id in run.job_ids[start : start + chunk_size]:
-                    job = await self._cached_details(job_id) or await self._gateway.get_job_details(job_id)
+                    stored = await self._jobs.get_by_job_id(job_id)
+                    job = self._reusable(stored) or await self._gateway.get_job_details(job_id)
+                    if stored and not job.description:
+                        # Empty refetch (page came back without text): keep what is stored.
+                        job = self._reusable(stored, force=True) or job
                     job.match_score = await self._scorer.score(run.profile, job)
                     await self._pipeline.upsert_from_search(job.model_dump())
                     batch.append(job)
@@ -170,10 +175,11 @@ class SearchService:
         except McpClientError as e:
             raise _service_error(e) from e
 
-    async def _cached_details(self, job_id: str) -> Job | None:
+    @staticmethod
+    def _reusable(stored: PipelineJob | None, force: bool = False) -> Job | None:
         """Reuse a posting fetched by an earlier search: each fetch is a slow LinkedIn page load."""
-        stored = await self._jobs.get_by_job_id(job_id)
-        if stored is None or not stored.description:
+        # No Premium insights block in the stored text: fetch again to pick up the growth figure.
+        if stored is None or not (force or has_premium_insights(stored.description)):
             return None
         return Job.model_validate(stored.model_dump(include=set(Job.model_fields)))
 

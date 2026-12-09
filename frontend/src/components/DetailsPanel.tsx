@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type PipelineJob } from "../api/client";
+import { formatGrowth } from "./JobTable";
 
 interface Props {
   job: PipelineJob | null;
@@ -58,6 +59,17 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
       </h3>
       <p>
         {job.location} · {job.work_type} · Score {job.match_score?.toFixed(1) ?? "—"}
+      </p>
+      <p data-testid="details-growth">
+        2-year growth: {formatGrowth(job.headcount_growth_pct) ?? "—"}
+        {job.fast_growing && (
+          <>
+            {" "}
+            <span className="badge" data-testid="fast-growing-tag">
+              Fast growing
+            </span>
+          </>
+        )}
       </p>
       <label>
         Progress stage{" "}

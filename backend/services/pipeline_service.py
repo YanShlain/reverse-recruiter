@@ -146,6 +146,11 @@ class PipelineService:
             for key in ("company", "position", "published", "location", "work_type", "salary", "url", "match_score"):
                 if job_data.get(key) is not None:
                     setattr(existing, key, job_data[key])
+            # A refetched page adds the Premium insights; an empty refetch never wipes stored data.
+            if job_data.get("description"):
+                existing.description = job_data["description"]
+            if job_data.get("headcount_growth_pct") is not None:
+                existing.headcount_growth_pct = job_data["headcount_growth_pct"]
             await self._jobs.upsert_pipeline(existing)
             return existing
         pj = PipelineJob(**job_data)

@@ -19,7 +19,10 @@ _PROFILE = {
     "url": "https://www.linkedin.com/in/me/",
     "sections": {
         "main_profile": "Dana Example\n\nBackend Team Lead\n\nBerlin, Germany\n",
-        "experience": "Experience\n\nSoftware Team Lead\n\nAcme · Full-time\n\nSep 2024 - Present · 1 yr\n",
+        "experience": (
+            "Experience\n\nSoftware Team Lead\n\nAcme · Full-time\n\n"
+            "Sep 2024 - Present · 1 yr\n"
+        ),
         "skills": "Skills\n\nPython\n\nSoftware Team Lead at Acme\n",
     },
 }
@@ -38,19 +41,32 @@ class FakeMcpServer:
         self.auth_headers.append(request.headers.get("authorization"))
         body = json.loads(request.content)
         if body.get("method") == "initialize":
-            return httpx.Response(200, headers={"mcp-session-id": "s1"}, json={"jsonrpc": "2.0", "id": body["id"], "result": {}})
+            return httpx.Response(
+                200,
+                headers={"mcp-session-id": "s1"},
+                json={"jsonrpc": "2.0", "id": body["id"], "result": {}},
+            )
         self.tool_calls += 1
         payload = {
             "jsonrpc": "2.0",
             "id": body["id"],
-            "result": {"content": [{"type": "text", "text": self.tool_text}], "isError": self.is_error},
+            "result": {
+                "content": [{"type": "text", "text": self.tool_text}],
+                "isError": self.is_error,
+            },
         }
-        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=f"data: {json.dumps(payload)}\n\n")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"data: {json.dumps(payload)}\n\n",
+        )
 
 
 def _gateway(server: FakeMcpServer, clock=None) -> McpLinkedInGateway:
     client = McpHttpClient(URL, transport=httpx.MockTransport(server.handler))
-    return McpLinkedInGateway(client=client, clock=clock) if clock else McpLinkedInGateway(client=client)
+    if clock:
+        return McpLinkedInGateway(client=client, clock=clock)
+    return McpLinkedInGateway(client=client)
 
 
 class _Clock:
@@ -77,7 +93,10 @@ async def test_profile_is_cached_until_ttl():
 
 @pytest.mark.asyncio
 async def test_redirect_loop_means_session_expired():
-    server = FakeMcpServer("Error: Page.goto: net::ERR_TOO_MANY_REDIRECTS at https://www.linkedin.com/in/me/", is_error=True)
+    server = FakeMcpServer(
+        "Error: Page.goto: net::ERR_TOO_MANY_REDIRECTS at https://www.linkedin.com/in/me/",
+        is_error=True,
+    )
     with pytest.raises(McpClientError) as exc:
         await _gateway(server).ensure_session()
     assert exc.value.code == "session_expired"
@@ -85,7 +104,10 @@ async def test_redirect_loop_means_session_expired():
 
 @pytest.mark.asyncio
 async def test_search_detects_bot_check_page():
-    page = {"sections": {"search_results": "www.linkedin.com\nPerforming security verification\n"}, "job_ids": []}
+    page = {
+        "sections": {"search_results": "www.linkedin.com\nPerforming security verification\n"},
+        "job_ids": [],
+    }
     with pytest.raises(McpClientError) as exc:
         await _gateway(FakeMcpServer(json.dumps(page))).search_jobs({"keywords": "x"})
     assert exc.value.code == "linkedin_blocked"
@@ -93,7 +115,11 @@ async def test_search_detects_bot_check_page():
 
 @pytest.mark.asyncio
 async def test_search_surfaces_page_errors():
-    page = {"sections": {}, "job_ids": [], "section_errors": {"search_results": "Timeout 30000ms exceeded.\nmore"}}
+    page = {
+        "sections": {},
+        "job_ids": [],
+        "section_errors": {"search_results": "Timeout 30000ms exceeded.\nmore"},
+    }
     with pytest.raises(McpClientError) as exc:
         await _gateway(FakeMcpServer(json.dumps(page))).search_jobs({"keywords": "x"})
     assert exc.value.code == "linkedin_page_error"
@@ -117,16 +143,29 @@ async def test_client_sends_bearer_token_when_configured():
 @pytest.mark.asyncio
 async def test_client_sends_no_auth_header_without_token():
     server = FakeMcpServer("{}")
-    await McpHttpClient(URL, transport=httpx.MockTransport(server.handler), token="").call_tool("x", {})
+    client = McpHttpClient(URL, transport=httpx.MockTransport(server.handler), token="")
+    await client.call_tool("x", {})
     assert server.auth_headers == [None, None]
 
 
 @pytest.mark.asyncio
 async def test_multi_word_and_parenthesised_skills_match_whole_words():
-    profile = ProfileSnapshot(skills=["Distributed Systems", "Go (Programming Language)", "Model Context Protocol (MCP)", "Rust"])
-    job = Job(job_id="1", description="Build distributed systems in Go and expose them over MCP. Good pay.")
+    profile = ProfileSnapshot(
+        skills=[
+            "Distributed Systems",
+            "Go (Programming Language)",
+            "Model Context Protocol (MCP)",
+            "Rust",
+        ]
+    )
+    job = Job(
+        job_id="1",
+        description="Build distributed systems in Go and expose them over MCP. Good pay.",
+    )
     assert await RulesMatchScorer().score(profile, job) == 18.8  # 3 of 4 skills * 25
-    assert await RulesMatchScorer().score(ProfileSnapshot(skills=["Go"]), Job(job_id="2", description="Good googling")) == 0.0
+    go_profile = ProfileSnapshot(skills=["Go"])
+    googling = Job(job_id="2", description="Good googling")
+    assert await RulesMatchScorer().score(go_profile, googling) == 0.0
 
 
 class _CountingGateway:
@@ -161,10 +200,17 @@ class _Scorer:
         return 1.0
 
 
+# A stored description with the Premium insights block: reused, never refetched (FR-12).
+_STORED_WITH_INSIGHTS = (
+    "stored\n\nExclusive Job Seeker Insights about Acme\n\n88%\n\nCompany-wide\n\n2 year growth"
+)
+
+
 @pytest.mark.asyncio
 async def test_search_reuses_stored_job_details():
     store = _Store()
-    await store.upsert_pipeline(PipelineJob(job_id="old", position="Engineer", description="stored"))
+    old = PipelineJob(job_id="old", position="Engineer", description=_STORED_WITH_INSIGHTS)
+    await store.upsert_pipeline(old)
     await store.upsert_pipeline(PipelineJob(job_id="new"))  # seen before, details never loaded
     gateway = _CountingGateway()
     svc = SearchService(store, None, gateway, _Scorer(), PipelineService(store))
@@ -172,7 +218,8 @@ async def test_search_reuses_stored_job_details():
     results = await svc.run_search({"keywords": "x"})
 
     assert [c for c in gateway.calls if c.startswith("details:")] == ["details:new"]
-    assert {j.job_id: j.description for j in results} == {"old": "stored", "new": "fresh"}
+    expected = {"old": _STORED_WITH_INSIGHTS, "new": "fresh"}
+    assert {j.job_id: j.description for j in results} == expected
 
 
 @pytest.mark.asyncio

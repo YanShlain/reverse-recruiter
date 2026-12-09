@@ -135,6 +135,19 @@ Every inbound REST call is logged by backend request middleware (`API request` /
 | `MCP_TOKEN` | empty | Bearer token, needed when the MCP server listens on a non-loopback host |
 | `DATA_DIR` | `/app/data` | JSON persistence (`./data` volume) |
 | `LOG_LEVEL` | `info` | Backend log level |
+| `FAST_GROWING_THRESHOLD_PCT` | `30` | 2-year company-wide headcount growth (%) at or above which a job is tagged "Fast growing" |
+
+The Growth column shows the company-wide 2-year headcount growth read from the LinkedIn Premium "Exclusive Job Seeker Insights" block of the job text; it is empty when the account has no Premium (those jobs are refetched on each search).
+
+### Company growth ("Fast growing")
+
+Design, walkthrough and progress: [docs/company-growth/](docs/company-growth/).
+
+- **What it does:** each job row shows the company-wide 2-year headcount growth (e.g. `+88%`) with a "Fast growing" tag at or above `FAST_GROWING_THRESHOLD_PCT` (default 30). The number is parsed from the LinkedIn Premium "Exclusive Job Seeker Insights" block in the job text; without Premium the cell is empty. Stored jobs without that block are refetched when a search returns them (their status and interviews are kept).
+- **Run:** nothing new; same commands as above. Optional: `FAST_GROWING_THRESHOLD_PCT=40`.
+- **Use:** in mock mode, press Search; row 1001 shows `+88%` and the tag. Click the "Growth" header to sort (empty values stay last), drag it to move it, click a position to see "2-year growth" in the details panel. API: `headcount_growth_pct` and `fast_growing` on every job row and pipeline job.
+- **Tests:** `uv run pytest` (`tests/unit/test_company_growth.py`, `test_growth_refetch.py`, `tests/integration/test_api_search.py`); in `frontend/`: `npm run build`, `npm test` (`e2e/growth-column.test.ts`).
+- **Architecture:** parsing lives in `backend/domain/company_growth.py`; `fast_growing` is a computed field, so a threshold change applies to stored jobs without rewriting `pipeline_jobs.json`. No new service, store or endpoint.
 
 ---
 

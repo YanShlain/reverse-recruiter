@@ -79,6 +79,8 @@ export interface JobRow {
   applicant_count?: string | null;
   company_size?: string | null;
   employees_on_linkedin?: number | null;
+  headcount_growth_pct?: number | null;
+  fast_growing?: boolean;
   match_score?: number | null;
   location: string;
   work_type: string;

@@ -10,11 +10,12 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 |---|---|
 | A REST endpoint | `backend/api/routers/<area>.py` (`health`, `session`, `search`, `apply`, `pipeline`); request/response models in `backend/api/models.py` |
 | Wiring (which store/gateway/scorer is used) | `backend/api/dependencies.py` (composition root), app setup and the `/api/v1` prefix in `backend/main.py` |
-| Search flow, caching, scoring order | `backend/services/search_service.py` (`run_search`, `run_saved`, `_cached_details`) |
+| Search flow, caching, scoring order | `backend/services/search_service.py` (`run_search`, `run_saved`, `_reusable`) |
 | Lifecycle / progress / interview rules | `backend/services/pipeline_service.py`; states in `backend/domain/enums.py` |
 | Entities (`Job`, `PipelineJob`, `ProfileSnapshot`, `SavedSearch`) | `backend/domain/entities.py`; interfaces in `domain/gateways.py`, `domain/repositories.py` |
 | How LinkedIn page text becomes data | `backend/infrastructure/linkedin_mcp/gateway.py` (parsers + `MockLinkedInGateway`); MCP protocol in `client.py` |
 | Match score | `backend/infrastructure/scoring/rules_scorer.py` (the only scorer; LLM scoring was removed) |
+| Company growth / "Fast growing" parsing | `backend/domain/company_growth.py` (entity fields in `domain/entities.py`) |
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`, `saved_searches.json` (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
 | UI pages | `frontend/src/pages/SearchPage.tsx` (search form, saved searches, apply), `PipelinePage.tsx` (pipeline, confirm) |
@@ -28,7 +29,9 @@ Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ens
 
 Search filters accepted by `POST /search/` (`SearchRequest` extends `SearchFilters` in `domain/search_filters.py`): `keywords`, `location`, `max_days_old` (default 7, null = any), `min_match_score` (default 60, null = any), `work_type` (list of `on-site`/`hybrid`, default both, `[]` = any), `max_pages` (1-5, default 3), plus pass-through `job_type`, `experience_level`, `easy_apply`, `sort_by`. Age, score and work type are post-filters in `SearchService.run_search` (every scored job is still stored in the pipeline); results sort newest first, then score. `max_days_old` is also mapped to the MCP `date_posted` bucket. Saved searches validate their filters the same way (422 `invalid_filters` on run if the stored values are bad). `scripts/mcp_list_search_tool.py` prints the MCP tool's input schema from a live server.
 
-Company size: `Job`/`PipelineJob` carry `company_size` (bucket like `201-500`) and `employees_on_linkedin`, parsed from the posting's "About the company" block by `domain/company_size.py` (filled automatically from `description`, so stored jobs get them without a refetch). LinkedIn's 2-year headcount trend is Premium-only on the company Insights tab, which the MCP server does not read. The results table (`JobTable.tsx`) sorts by header click and reorders columns by drag (order saved in `localStorage` key `rr.jobTable.columnOrder`).
+Company size: `Job`/`PipelineJob` carry `company_size` (bucket like `201-500`) and `employees_on_linkedin`, parsed from the posting's "About the company" block by `domain/company_size.py` (filled automatically from `description`, so stored jobs get them without a refetch). The results table (`JobTable.tsx`) sorts by header click and reorders columns by drag (order saved in `localStorage` key `rr.jobTable.columnOrder`).
+
+Company growth: `Job`/`PipelineJob` also carry `headcount_growth_pct` (2-year company-wide growth) and the computed `fast_growing` (>= `FAST_GROWING_THRESHOLD_PCT`, evaluated at read time), parsed by `domain/company_growth.py` from the LinkedIn Premium "Exclusive Job Seeker Insights" block in `description`; null without Premium. Stored jobs whose description lacks that block are refetched by `SearchService._reusable` on every search that returns them. UI: sortable "Growth" column with a "Fast growing" tag.
 
 Feature work done with `/code-factory` keeps its design, plan, tests map and walkthrough in `docs/<job>/` and its machine state in `factory/jobs/<job>/`; the code stays in the folders above.
 
@@ -37,6 +40,10 @@ Adding a field end to end usually touches: `domain/entities.py` → the gateway 
 ## Job: search-filters (done)
 
 Walkthrough, design and progress are in `docs/search-filters/`. Adds search filters `max_days_old` (default 7), `min_match_score` (default 60), `work_type` (on-site/hybrid list) and `max_pages` (1-5), results sorted by published age then score, saved with saved searches, plus Playwright UI tests in `frontend/e2e/` (`npm test`, mock mode). Design, workplan and acceptance scenarios: `docs/search-filters/`. Tests are acceptance criteria; do not weaken them.
+
+## Job: company-growth (done)
+
+Adds `headcount_growth_pct` and `fast_growing` to `Job`/`PipelineJob`/`JobRow`. The value is parsed from the LinkedIn Premium insights block in the job text ("N%" / "Company-wide" / "2 year growth") by `domain/company_growth.py`, and `fast_growing` is computed against `FAST_GROWING_THRESHOLD_PCT` (default 30). Stored jobs without the block are refetched by `SearchService._reusable`. The UI gets a "Growth" column in `JobTable.tsx` and a line in `DetailsPanel.tsx`. SyncGTM was dropped. Design, walkthrough, workplan, failure modes and gate commands: `docs/company-growth/` (`walkthrough.md` has the interview deep-dive). Tests are acceptance criteria; do not weaken them.
 
 ## Branching
 
@@ -88,11 +95,11 @@ $env:MOCK_MCP="false"; uv run uvicorn backend.main:app --host 127.0.0.1 --port 8
 
 - Version ≥4.31 is required (older ones return no job IDs from LinkedIn's redesigned search).
 - The server rejects non-loopback Host headers (HTTP 421). For the Dockerized backend, run it with `--host 0.0.0.0 --http-token-file <file>` and pass `MCP_TOKEN` (the client sends it as a Bearer token).
-- The server handles one tool call at a time (one shared browser), so parallelizing `get_job_details` gives no speedup. A first search takes 1–3 minutes per page (~25 jobs); there is no job cap, every job on `max_pages` pages (default 3) is fetched. Results stream to the UI in chunks of 5 (NDJSON when the request sends `Accept: application/x-ndjson`; `SearchService.start` + `iter_chunks`, router `_stream`). Speed comes from caching: the profile is cached for 30 minutes, and job details already stored are reused (`SearchService._cached_details`).
+- The server handles one tool call at a time (one shared browser), so parallelizing `get_job_details` gives no speedup. A first search takes 1–3 minutes per page (~25 jobs); there is no job cap, every job on `max_pages` pages (default 3) is fetched. Results stream to the UI in chunks of 5 (NDJSON when the request sends `Accept: application/x-ndjson`; `SearchService.start` + `iter_chunks`, router `_stream`). Speed comes from caching: the profile is cached for 30 minutes, and job details already stored are reused (`SearchService._reusable`).
 - Verify with `GET /api/v1/ready` (`"mcp": true`) and `POST /api/v1/session/ensure`.
 - On Windows, killing the uvicorn reloader can leave an orphaned worker still serving :8000 with old code/settings. If behavior looks stale, check which process and folder owns the port.
 
-Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LOG_LEVEL` (`backend/config.py`).
+Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LOG_LEVEL`, `FAST_GROWING_THRESHOLD_PCT` (default 30; `backend/config.py`).
 
 ## Architecture
 

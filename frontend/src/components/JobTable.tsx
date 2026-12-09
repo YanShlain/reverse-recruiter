@@ -17,6 +17,15 @@ interface Column {
   render: (row: JobRow, onPositionClick: (job: JobRow) => void) => ReactNode;
   /** Omitted = not sortable. */
   sortValue?: (row: JobRow) => SortValue;
+  /** Header tooltip prefix; replaces the default text. */
+  hint?: string;
+}
+
+/** 88.4 -> "+88%", 0 -> "0%", -12 -> "-12%", null -> null. */
+export function formatGrowth(pct: number | null | undefined): string | null {
+  if (pct == null) return null;
+  const n = Math.round(pct);
+  return n > 0 ? `+${n}%` : `${n}%`;
 }
 
 const UNIT_MINUTES: Record<string, number> = {
@@ -89,6 +98,29 @@ const COLUMNS: Column[] = [
         "—"
       ),
     sortValue: (r) => r.employees_on_linkedin ?? null,
+  },
+  {
+    key: "headcount_growth_pct",
+    label: "Growth",
+    hint: "Company-wide headcount growth over 2 years (LinkedIn Premium). Click to sort, drag to move",
+    render: (r) => {
+      const text = formatGrowth(r.headcount_growth_pct);
+      if (text == null) return null;
+      return (
+        <>
+          {text}
+          {r.fast_growing && (
+            <>
+              {" "}
+              <span className="badge" data-testid="fast-growing-tag">
+                Fast growing
+              </span>
+            </>
+          )}
+        </>
+      );
+    },
+    sortValue: (r) => r.headcount_growth_pct ?? null,
   },
   {
     key: "match_score",
@@ -256,7 +288,7 @@ export function JobTable({ rows, selected, onSelect, onPositionClick }: Props) {
                     setDropKey(null);
                   }}
                   onClick={c.sortValue ? () => onHeaderClick(c.key) : undefined}
-                  title={c.sortValue ? "Click to sort, drag to move" : "Drag to move"}
+                  title={c.hint ?? (c.sortValue ? "Click to sort, drag to move" : "Drag to move")}
                 >
                   {c.label}
                   {c.sortValue && (

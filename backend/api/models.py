@@ -28,6 +28,8 @@ class JobRow(BaseModel):
     applicant_count: str | None = None
     company_size: str | None = None
     employees_on_linkedin: int | None = None
+    headcount_growth_pct: float | None = None
+    fast_growing: bool = False
     match_score: float | None = None
     location: str
     work_type: str

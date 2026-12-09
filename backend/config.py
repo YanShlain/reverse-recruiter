@@ -14,6 +14,8 @@ class Settings(BaseSettings):
         "http://localhost:8080",
     ]
     log_level: str = os.getenv("LOG_LEVEL", "info")
+    # Env FAST_GROWING_THRESHOLD_PCT: 2-year company growth at or above this is "fast growing".
+    fast_growing_threshold_pct: float = 30.0
 
 
 settings = Settings()
