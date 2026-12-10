@@ -3,6 +3,17 @@ from typing import Protocol
 from backend.domain.entities import Job, ProfileSnapshot
 
 
+class SearchHits(list[str]):
+    """Job ids of a search, plus the cards LinkedIn tagged "You'd be a top applicant"
+    as (title, company) keys. `top_applicant_cards` is None when the page text was not read."""
+
+    def __init__(
+        self, job_ids: list[str], top_applicant_cards: set[tuple[str, str]] | None = None
+    ) -> None:
+        super().__init__(job_ids)
+        self.top_applicant_cards = top_applicant_cards
+
+
 class ILinkedInGateway(Protocol):
     async def ensure_session(self) -> None: ...
 

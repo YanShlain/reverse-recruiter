@@ -143,7 +143,7 @@ class PipelineService:
     async def upsert_from_search(self, job_data: dict) -> PipelineJob:
         existing = await self._jobs.get_by_job_id(job_data["job_id"])
         if existing:
-            for key in ("company", "position", "published", "location", "work_type", "salary", "url", "match_score"):
+            for key in ("company", "position", "published", "location", "work_type", "salary", "url", "match_score", "top_applicant"):
                 if job_data.get(key) is not None:
                     setattr(existing, key, job_data[key])
             # A refetched page adds the Premium insights; an empty refetch never wipes stored data.

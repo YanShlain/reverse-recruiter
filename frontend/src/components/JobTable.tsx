@@ -63,6 +63,18 @@ const COLUMNS: Column[] = [
           {r.position}
         </button>
         {r.already_applied && <span className="badge">Applied on LI</span>}
+        {r.top_applicant && (
+          <>
+            {" "}
+            <span
+              className="badge"
+              data-testid="top-applicant-tag"
+              title="LinkedIn says you'd be a top applicant"
+            >
+              Top applicant
+            </span>
+          </>
+        )}
       </>
     ),
     sortValue: (r) => text(r.position),

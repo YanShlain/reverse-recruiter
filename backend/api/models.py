@@ -38,6 +38,7 @@ class JobRow(BaseModel):
     lifecycle_status: str | None = None
     progress_stage: str | None = None
     already_applied: bool | None = None
+    top_applicant: bool | None = None
     dimmed: bool = False
 
 

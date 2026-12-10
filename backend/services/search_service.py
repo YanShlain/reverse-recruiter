@@ -10,6 +10,7 @@ from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
 from backend.domain.gateways import ILinkedInGateway, IMatchScorer
 from backend.domain.repositories import IJobStore, ISavedSearchStore
 from backend.domain.search_filters import SearchFilters
+from backend.domain.top_applicant import card_key
 from backend.infrastructure.linkedin_mcp.client import McpClientError
 from backend.services.pipeline_service import PipelineService
 
@@ -74,6 +75,7 @@ class SearchRun:
     max_days: int | None
     min_score: float | None
     work_types: list[str] | None
+    top_applicant_cards: set[tuple[str, str]] | None = None
 
     def keeps(self, job: Job) -> bool:
         age = parse_age_days(job.published)
@@ -149,6 +151,7 @@ class SearchService:
             max_days=max_days,
             min_score=filters.get("min_match_score"),
             work_types=filters.get("work_type"),
+            top_applicant_cards=getattr(job_ids, "top_applicant_cards", None),
         )
 
     async def iter_chunks(
@@ -166,6 +169,9 @@ class SearchService:
                         # Empty refetch (page came back without text): keep what is stored.
                         job = self._reusable(stored, force=True) or job
                     job.match_score = await self._scorer.score(run.profile, job)
+                    if run.top_applicant_cards is not None:
+                        key = card_key(job.position, job.company)
+                        job.top_applicant = key in run.top_applicant_cards
                     await self._pipeline.upsert_from_search(job.model_dump())
                     batch.append(job)
                 # Every scored job is already stored above; filtering only shapes the response.

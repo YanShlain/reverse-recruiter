@@ -89,6 +89,7 @@ export interface JobRow {
   lifecycle_status?: string | null;
   progress_stage?: string | null;
   already_applied?: boolean | null;
+  top_applicant?: boolean | null;
   dimmed?: boolean;
 }
 

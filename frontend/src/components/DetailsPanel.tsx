@@ -60,6 +60,14 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
       <p>
         {job.location} · {job.work_type} · Score {job.match_score?.toFixed(1) ?? "—"}
       </p>
+      {job.top_applicant && (
+        <p>
+          <span className="badge" data-testid="top-applicant-tag">
+            Top applicant
+          </span>{" "}
+          LinkedIn says you'd be a top applicant
+        </p>
+      )}
       <p data-testid="details-growth">
         2-year growth: {formatGrowth(job.headcount_growth_pct) ?? "—"}
         {job.fast_growing && (

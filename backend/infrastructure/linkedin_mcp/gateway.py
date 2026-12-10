@@ -5,6 +5,8 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.domain.entities import Job, ProfileSnapshot
+from backend.domain.gateways import SearchHits
+from backend.domain.top_applicant import card_key, parse_top_applicant_cards
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
 
 _UI_LINE_PREFIXES = (
@@ -349,8 +351,11 @@ class McpLinkedInGateway:
         if isinstance(result, dict):
             ids = result.get("job_ids") or result.get("jobs") or []
             if ids and isinstance(ids[0], dict):
-                return [str(j.get("job_id") or j.get("id")) for j in ids]
-            return [str(i) for i in ids]
+                ids = [j.get("job_id") or j.get("id") for j in ids]
+            sections = result.get("sections")
+            page_text = sections.get("search_results") if isinstance(sections, dict) else None
+            cards = parse_top_applicant_cards(str(page_text)) if page_text else None
+            return SearchHits([str(i) for i in ids], cards)
         if isinstance(result, list):
             return [str(x) if not isinstance(x, dict) else str(x.get("job_id", x.get("id", ""))) for x in result]
         return []
@@ -409,7 +414,14 @@ class MockLinkedInGateway:
         )
 
     async def search_jobs(self, filters: dict) -> list[str]:
-        return self._JOB_IDS
+        # LinkedIn tags 1001 and 1004 as "top applicant" for the mock profile.
+        return SearchHits(
+            self._JOB_IDS,
+            {
+                card_key("Engineer — Role 1001", "Acme Corp"),
+                card_key("Engineer — Role 1004", "StartupXYZ"),
+            },
+        )
 
     async def get_job_details(self, job_id: str) -> Job:
         keywords = "engineer"

@@ -41,6 +41,7 @@ def _to_row(job: Job) -> JobRow:
         lifecycle_status=job.lifecycle_status.value if job.lifecycle_status else None,
         progress_stage=job.progress_stage.value if job.progress_stage else None,
         already_applied=job.already_applied,
+        top_applicant=job.top_applicant,
         dimmed=dimmed,
     )
 
