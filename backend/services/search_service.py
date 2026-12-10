@@ -1,6 +1,6 @@
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -74,6 +74,8 @@ class SearchRun:
     max_days: int | None
     min_score: float | None
     work_types: list[str] | None
+    # Messages for the user about how LinkedIn ran the search.
+    warnings: list[str] = field(default_factory=list)
 
     def keeps(self, job: Job) -> bool:
         age = parse_age_days(job.published)
@@ -149,6 +151,7 @@ class SearchService:
             max_days=max_days,
             min_score=filters.get("min_match_score"),
             work_types=filters.get("work_type"),
+            warnings=getattr(job_ids, "warnings", []),
         )
 
     async def iter_chunks(

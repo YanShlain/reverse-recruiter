@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import time
@@ -5,7 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.domain.entities import Job, ProfileSnapshot
+from backend.domain.gateways import SearchHits
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
+
+logger = logging.getLogger(__name__)
 
 _UI_LINE_PREFIXES = (
     "Apply",
@@ -290,6 +294,36 @@ def _looks_like_bot_check(result: dict[str, Any]) -> bool:
     return any(marker in lowered for marker in _BOT_CHECK_MARKERS)
 
 
+# mcp-server-linkedin names the filters LinkedIn did not keep by their URL parameter.
+_DROPPED_NAMES_RE = re.compile(r"did not keep (.+?) \(landed on")
+_FILTER_LABELS = {
+    "f_TPR": "date posted",
+    "f_JT": "job type",
+    "f_E": "experience level",
+    "f_EA": "Easy Apply",
+    "f_WT": "work type",
+    "sortBy": "sort order",
+}
+
+
+def _dropped_filters(result: Any) -> list[str]:
+    """Names of the filters reported as `filters_dropped`; empty when all were kept."""
+    errors = result.get("section_errors") if isinstance(result, dict) else None
+    entry = errors.get("search_results") if isinstance(errors, dict) else None
+    if not isinstance(entry, dict) or entry.get("error_type") != "filters_dropped":
+        return []
+    match = _DROPPED_NAMES_RE.search(str(entry.get("error_message", "")))
+    # Unreadable message: assume the location is among them, the filter that matters most.
+    return [n.strip() for n in match.group(1).split(",")] if match else ["location"]
+
+
+def _location_in_keywords(args: dict[str, Any]) -> dict[str, Any]:
+    """The redesigned LinkedIn search reads the location from the words of the query."""
+    moved = {k: v for k, v in args.items() if k != "location"}
+    moved["keywords"] = f"{args['keywords']} in {args['location']}"
+    return moved
+
+
 class McpLinkedInGateway:
     # Loading the profile costs three LinkedIn page loads and it rarely changes.
     PROFILE_TTL_SECONDS = 30 * 60
@@ -305,6 +339,8 @@ class McpLinkedInGateway:
         self._clock = clock
         self._profile: ProfileSnapshot | None = None
         self._profile_at = 0.0
+        # Set once LinkedIn drops the location parameter, so later searches skip that attempt.
+        self._drops_location = False
 
     async def ensure_session(self) -> None:
         await self.get_my_profile()
@@ -328,6 +364,43 @@ class McpLinkedInGateway:
     async def search_jobs(self, filters: dict) -> list[str]:
         args = {k: v for k, v in filters.items() if v is not None}
         args.setdefault("max_pages", 1)
+        location = args.get("location")
+        moved = bool(location) and self._drops_location
+        result = await self._call_search(_location_in_keywords(args) if moved else args)
+        dropped = _dropped_filters(result)
+        if location and "location" in dropped:
+            self._drops_location = moved = True
+            result = await self._call_search(_location_in_keywords(args))
+            dropped += _dropped_filters(result)
+
+        warnings: list[str] = []
+        if moved:
+            warnings.append(
+                f'LinkedIn ignored the location filter, so "{location}" was added to the '
+                "search keywords instead. Check the Location column."
+            )
+        # A location nobody asked for cannot be dropped, so it is handled above.
+        others = dict.fromkeys(_FILTER_LABELS.get(n, n) for n in dropped if n != "location")
+        if others:
+            warnings.append(
+                f"LinkedIn ignored these filters: {', '.join(others)}. "
+                "Results are broader than you asked for."
+            )
+        for warning in warnings:
+            logger.warning(warning)
+
+        ids: list[Any] = []
+        if isinstance(result, dict):
+            ids = result.get("job_ids") or result.get("jobs") or []
+        elif isinstance(result, list):
+            ids = result
+        return SearchHits(
+            [str(x.get("job_id") or x.get("id", "")) if isinstance(x, dict) else str(x) for x in ids],
+            warnings,
+        )
+
+    async def _call_search(self, args: dict[str, Any]) -> Any:
+        """One `search_jobs` tool call; raises when it failed rather than found nothing."""
         try:
             result = await self._client.call_tool("search_jobs", args)
         except McpClientError as e:
@@ -339,21 +412,15 @@ class McpLinkedInGateway:
                     code="linkedin_blocked",
                 )
             errors = result.get("section_errors")
-            if errors:
+            # Dropped filters are not a page failure: the search ran, only broader.
+            if errors and not _dropped_filters(result):
                 # mcp-server-linkedin reports page failures (e.g. navigation
                 # timeouts) here while still returning an empty, non-error result.
                 raise McpClientError(
                     f"LinkedIn search page failed to load: {_first_error_line(errors)}",
                     code="linkedin_page_error",
                 )
-        if isinstance(result, dict):
-            ids = result.get("job_ids") or result.get("jobs") or []
-            if ids and isinstance(ids[0], dict):
-                return [str(j.get("job_id") or j.get("id")) for j in ids]
-            return [str(i) for i in ids]
-        if isinstance(result, list):
-            return [str(x) if not isinstance(x, dict) else str(x.get("job_id", x.get("id", ""))) for x in result]
-        return []
+        return result
 
     async def get_job_details(self, job_id: str) -> Job:
         raw = await self._client.call_tool("get_job_details", {"job_id": job_id})

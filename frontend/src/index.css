@@ -138,6 +138,11 @@ button:disabled {
   margin-bottom: 0.5rem;
 }
 
+.warning {
+  color: #8a5300;
+  margin-bottom: 0.5rem;
+}
+
 .subnav a {
   margin-right: 1rem;
 }

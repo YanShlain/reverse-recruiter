@@ -73,7 +73,10 @@ async def _stream(svc: SearchService, filters: dict, profile=None) -> StreamingR
         raise _http_error(e) from e
 
     async def events() -> AsyncIterator[bytes]:
-        yield _line({"type": "start", "total": len(run.job_ids)})
+        start: dict = {"type": "start", "total": len(run.job_ids)}
+        if run.warnings:
+            start["warnings"] = run.warnings
+        yield _line(start)
         try:
             async for chunk in svc.iter_chunks(run):
                 rows = [_to_row(j).model_dump(mode="json") for j in chunk.jobs]

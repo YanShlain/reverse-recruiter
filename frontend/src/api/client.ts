@@ -25,21 +25,24 @@ export interface SearchProgress {
   total: number;
 }
 
+type OnChunk = (jobs: JobRow[], progress: SearchProgress, warnings?: string[]) => void;
+
 type SearchEvent =
-  | { type: "start"; total: number }
+  | { type: "start"; total: number; warnings?: string[] }
   | { type: "chunk"; jobs: JobRow[]; processed: number; total: number }
   | { type: "done"; total: number }
   | { type: "error"; error: string; message: string };
 
 /**
- * Run a search that streams NDJSON. `onChunk` gets each batch of matching jobs as
+ * Run a search that streams NDJSON. `onChunk` gets each batch of matching jobs (and,
+ * with the first call, any warnings about how LinkedIn ran the search) as
  * soon as the backend has fetched it. Resolves when the search is done; rejects on
  * an HTTP error or an error event (chunks already received stay valid).
  */
 async function streamSearch(
   path: string,
   body: Record<string, unknown> | undefined,
-  onChunk: (jobs: JobRow[], progress: SearchProgress) => void
+  onChunk: OnChunk
 ): Promise<void> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
@@ -54,7 +57,7 @@ async function streamSearch(
   const handle = (line: string) => {
     if (!line.trim()) return;
     const event = JSON.parse(line) as SearchEvent;
-    if (event.type === "start") onChunk([], { processed: 0, total: event.total });
+    if (event.type === "start") onChunk([], { processed: 0, total: event.total }, event.warnings);
     else if (event.type === "chunk") onChunk(event.jobs, { processed: event.processed, total: event.total });
     else if (event.type === "error") throw new Error(event.message || "Search failed");
     else if (event.type === "done") done = true;
@@ -137,11 +140,8 @@ export const api = {
     request<ProfileSnapshot>("/session/ensure", { method: "POST" }),
   search: (body: Record<string, unknown>) =>
     request<JobRow[]>("/search", { method: "POST", body: JSON.stringify(body) }),
-  searchStream: (
-    body: Record<string, unknown>,
-    onChunk: (jobs: JobRow[], progress: SearchProgress) => void
-  ) => streamSearch("/search/", body, onChunk),
-  runSavedStream: (id: string, onChunk: (jobs: JobRow[], progress: SearchProgress) => void) =>
+  searchStream: (body: Record<string, unknown>, onChunk: OnChunk) => streamSearch("/search/", body, onChunk),
+  runSavedStream: (id: string, onChunk: OnChunk) =>
     streamSearch(`/search/saved/${id}/run`, undefined, onChunk),
   listSaved: () => request<SavedSearch[]>("/search/saved"),
   saveSearch: (name: string, filters: Record<string, unknown>) =>

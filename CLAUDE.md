@@ -95,6 +95,7 @@ $env:MOCK_MCP="false"; uv run uvicorn backend.main:app --host 127.0.0.1 --port 8
 
 - Version ≥4.31 is required (older ones return no job IDs from LinkedIn's redesigned search).
 - The server rejects non-loopback Host headers (HTTP 421). For the Dockerized backend, run it with `--host 0.0.0.0 --http-token-file <file>` and pass `MCP_TOKEN` (the client sends it as a Bearer token).
+- LinkedIn's redesigned search drops the `location` parameter (`section_errors.search_results.error_type == "filters_dropped"`). `McpLinkedInGateway.search_jobs` retries with `in <location>` appended to the keywords, remembers that for the process lifetime, and returns the message in `SearchHits.warnings` (shown in the UI).
 - The server handles one tool call at a time (one shared browser), so parallelizing `get_job_details` gives no speedup. A first search takes 1–3 minutes per page (~25 jobs); there is no job cap, every job on `max_pages` pages (default 3) is fetched. Results stream to the UI in chunks of 5 (NDJSON when the request sends `Accept: application/x-ndjson`; `SearchService.start` + `iter_chunks`, router `_stream`). Speed comes from caching: the profile is cached for 30 minutes, and job details already stored are reused (`SearchService._reusable`).
 - Verify with `GET /api/v1/ready` (`"mcp": true`) and `POST /api/v1/session/ensure`.
 - On Windows, killing the uvicorn reloader can leave an orphaned worker still serving :8000 with old code/settings. If behavior looks stale, check which process and folder owns the port.

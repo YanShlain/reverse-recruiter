@@ -3,6 +3,14 @@ from typing import Protocol
 from backend.domain.entities import Job, ProfileSnapshot
 
 
+class SearchHits(list[str]):
+    """Job ids of a search, plus messages for the user about how LinkedIn ran it."""
+
+    def __init__(self, job_ids: list[str], warnings: list[str] | None = None) -> None:
+        super().__init__(job_ids)
+        self.warnings = warnings or []
+
+
 class ILinkedInGateway(Protocol):
     async def ensure_session(self) -> None: ...
 

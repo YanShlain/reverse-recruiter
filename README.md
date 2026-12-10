@@ -207,7 +207,9 @@ curl -s -X POST http://localhost:8000/api/v1/search/ \
 
 Every job on the requested pages is fetched (about 25 per page). Jobs hidden by the filters are still stored in the pipeline. Results are sorted newest first, then by match score.
 
-**Streamed results.** Send `Accept: application/x-ndjson` to `POST /search/` or `POST /search/saved/{id}/run` to get results in chunks while jobs are still being fetched (the UI does this). Each line is one JSON event: `{"type":"start","total":N}`, then `{"type":"chunk","jobs":[...],"processed":k,"total":N}` every 5 jobs (only the jobs that pass the filters), then `{"type":"done"}` or `{"type":"error","error":code,"message":...}`. Failures before the first line (expired session, MCP down, invalid filters) are normal HTTP errors. Without that header the response is the usual JSON list.
+**Location and LinkedIn's redesigned search.** That search ignores the location parameter (the MCP server reports `filters_dropped`). The backend then searches again with `in <location>` appended to the keywords (this also works with boolean `OR` / `NOT` strings), and keeps doing so until restart. The streamed `start` event then carries `"warnings": [...]`, which the UI shows above the results; other dropped filters are reported the same way. The plain JSON response has no warnings.
+
+**Streamed results.** Send `Accept: application/x-ndjson` to `POST /search/` or `POST /search/saved/{id}/run` to get results in chunks while jobs are still being fetched (the UI does this). Each line is one JSON event: `{"type":"start","total":N}` (plus `"warnings"` when there are any), then `{"type":"chunk","jobs":[...],"processed":k,"total":N}` every 5 jobs (only the jobs that pass the filters), then `{"type":"done"}` or `{"type":"error","error":code,"message":...}`. Failures before the first line (expired session, MCP down, invalid filters) are normal HTTP errors. Without that header the response is the usual JSON list.
 
 ```bash
 curl -N -X POST http://localhost:8000/api/v1/search/ \

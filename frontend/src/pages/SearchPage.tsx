@@ -42,6 +42,7 @@ export function SearchPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
@@ -75,16 +76,20 @@ export function SearchPage() {
 
   /** Rows appear chunk by chunk while the backend fetches jobs; the table stays sorted. */
   const runStreamed = async (
-    start: (onChunk: (jobs: JobRow[], p: SearchProgress) => void) => Promise<void>,
+    start: (
+      onChunk: (jobs: JobRow[], p: SearchProgress, warnings?: string[]) => void
+    ) => Promise<void>,
     failure: string
   ) => {
     setLoading(true);
     setError(null);
+    setWarnings([]);
     setProgress(null);
     setRows([]);
     setSelected(new Set());
     try {
-      await start((jobs, p) => {
+      await start((jobs, p, w) => {
+        if (w) setWarnings(w);
         setProgress(p);
         if (jobs.length) setRows((prev) => sortRows([...prev, ...jobs]));
       });
@@ -156,6 +161,11 @@ export function SearchPage() {
           </div>
         </div>
         {error && <div className="error">{error}</div>}
+        {warnings.map((w) => (
+          <div key={w} className="warning" role="status" data-testid="search-warning">
+            {w}
+          </div>
+        ))}
         {saveMutation.isError && <div className="error">{saveMutation.error.message}</div>}
         {saveMutation.isSuccess && <div data-testid="save-search-success">Saved</div>}
         <div className="search-form">
