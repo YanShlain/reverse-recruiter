@@ -15,7 +15,7 @@ def _first_event(resp) -> dict:
 
 def _warn(monkeypatch, *warnings: str) -> None:
     async def search_jobs(self, filters):
-        return SearchHits(["1001"], list(warnings))
+        return SearchHits(["1001"], warnings=list(warnings))
 
     monkeypatch.setattr(MockLinkedInGateway, "search_jobs", search_jobs)
 

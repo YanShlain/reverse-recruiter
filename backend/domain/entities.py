@@ -53,6 +53,8 @@ class Job(_CompanySizeMixin):
     description: str = ""
     easy_apply: bool = False
     already_applied: bool | None = None
+    # LinkedIn's "You'd be a top applicant" tag as of the last search; None = never checked.
+    top_applicant: bool | None = None
     match_score: float | None = None
     lifecycle_status: LifecycleState | None = None
     progress_stage: ProgressStage | None = None
@@ -71,6 +73,8 @@ class PipelineJob(_CompanySizeMixin):
     description: str = ""
     easy_apply: bool = False
     already_applied: bool | None = None
+    # LinkedIn's "You'd be a top applicant" tag as of the last search; None = never checked.
+    top_applicant: bool | None = None
     match_score: float | None = None
     lifecycle_status: LifecycleState | None = None
     progress_stage: ProgressStage | None = None

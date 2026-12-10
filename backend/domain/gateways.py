@@ -4,10 +4,21 @@ from backend.domain.entities import Job, ProfileSnapshot
 
 
 class SearchHits(list[str]):
-    """Job ids of a search, plus messages for the user about how LinkedIn ran it."""
+    """Job ids of a search, plus what its page says beyond them.
 
-    def __init__(self, job_ids: list[str], warnings: list[str] | None = None) -> None:
+    `top_applicant_cards`: cards LinkedIn tagged "You'd be a top applicant", as
+    (title, company) keys; None when the page text was not read.
+    `warnings`: messages for the user about how LinkedIn ran the search.
+    """
+
+    def __init__(
+        self,
+        job_ids: list[str],
+        top_applicant_cards: set[tuple[str, str]] | None = None,
+        warnings: list[str] | None = None,
+    ) -> None:
         super().__init__(job_ids)
+        self.top_applicant_cards = top_applicant_cards
         self.warnings = warnings or []
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.domain.entities import Job, ProfileSnapshot
 from backend.domain.gateways import SearchHits
+from backend.domain.top_applicant import card_key, parse_top_applicant_cards
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
 
 logger = logging.getLogger(__name__)
@@ -390,12 +391,17 @@ class McpLinkedInGateway:
             logger.warning(warning)
 
         ids: list[Any] = []
+        cards = None
         if isinstance(result, dict):
             ids = result.get("job_ids") or result.get("jobs") or []
+            sections = result.get("sections")
+            page_text = sections.get("search_results") if isinstance(sections, dict) else None
+            cards = parse_top_applicant_cards(str(page_text)) if page_text else None
         elif isinstance(result, list):
             ids = result
         return SearchHits(
             [str(x.get("job_id") or x.get("id", "")) if isinstance(x, dict) else str(x) for x in ids],
+            cards,
             warnings,
         )
 
@@ -476,7 +482,14 @@ class MockLinkedInGateway:
         )
 
     async def search_jobs(self, filters: dict) -> list[str]:
-        return self._JOB_IDS
+        # LinkedIn tags 1001 and 1004 as "top applicant" for the mock profile.
+        return SearchHits(
+            self._JOB_IDS,
+            {
+                card_key("Engineer — Role 1001", "Acme Corp"),
+                card_key("Engineer — Role 1004", "StartupXYZ"),
+            },
+        )
 
     async def get_job_details(self, job_id: str) -> Job:
         keywords = "engineer"

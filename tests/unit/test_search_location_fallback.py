@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from backend.domain.top_applicant import card_key
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
 from backend.infrastructure.linkedin_mcp.gateway import McpLinkedInGateway
 
@@ -120,3 +121,16 @@ async def test_failed_retry_is_still_an_error():
     with pytest.raises(McpClientError) as e:
         await server.gateway().search_jobs({"keywords": "python", "location": LOCATION})
     assert e.value.code == "linkedin_page_error"
+
+
+async def test_top_applicant_tags_come_from_the_retried_page():
+    def page(title: str) -> dict:
+        return {"search_results": f"{title} (Verified job)\n\n{title}\n\nAcme\n\nHaifa (Hybrid)\n\nYou'd be a top applicant\n"}
+
+    server = FakeSearchServer(
+        {"job_ids": ["1"], "sections": page("Broad Role"), "section_errors": dropped("location")},
+        {"job_ids": ["2"], "sections": page("Local Role")},
+    )
+    hits = await server.gateway().search_jobs({"keywords": "python", "location": "Haifa"})
+    assert card_key("Local Role", "Acme") in hits.top_applicant_cards
+    assert card_key("Broad Role", "Acme") not in hits.top_applicant_cards

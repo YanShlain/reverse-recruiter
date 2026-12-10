@@ -33,6 +33,8 @@ Company size: `Job`/`PipelineJob` carry `company_size` (bucket like `201-500`) a
 
 Company growth: `Job`/`PipelineJob` also carry `headcount_growth_pct` (2-year company-wide growth) and the computed `fast_growing` (>= `FAST_GROWING_THRESHOLD_PCT`, evaluated at read time), parsed by `domain/company_growth.py` from the LinkedIn Premium "Exclusive Job Seeker Insights" block in `description`; null without Premium. Stored jobs whose description lacks that block are refetched by `SearchService._reusable` on every search that returns them. UI: sortable "Growth" column with a "Fast growing" tag.
 
+Top applicant tag: `Job`/`PipelineJob`/`JobRow` carry `top_applicant` (LinkedIn's "You'd be a top applicant", Premium). It is not on the posting itself: `domain/top_applicant.py` reads it from the `search_jobs` page text, which has no job ids, so cards match jobs by title + company. The gateway returns `SearchHits` (a `list[str]` of ids plus the tagged cards); each search sets true/false on every job it returns, and null means never checked (or no page text came back).
+
 Feature work done with `/code-factory` keeps its design, plan, tests map and walkthrough in `docs/<job>/` and its machine state in `factory/jobs/<job>/`; the code stays in the folders above.
 
 Adding a field end to end usually touches: `domain/entities.py` → the gateway parser (and `MockLinkedInGateway`) → `api/models.py` (`JobRow`) → `frontend/src/api/client.ts` types → the page/component, plus a test in `tests/unit` and `tests/integration`.
