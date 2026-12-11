@@ -1,7 +1,7 @@
 from datetime import datetime as DateTime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from backend.domain.search_filters import SearchFilters
 
@@ -75,6 +75,21 @@ class InterviewUpdateRequest(BaseModel):
     notes: str | None = None
 
 
-class SavedSearchCreateRequest(BaseModel):
-    name: str = ""
-    filters: dict[str, Any]
+class ExcludeCompanyRequest(BaseModel):
+    company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ExcludePositionRequest(BaseModel):
+    position_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    position: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+class ExcludeCompanyResponse(BaseModel):
+    company: str
+    created: bool
+
+
+class ExcludePositionResponse(BaseModel):
+    position_id: str
+    created: bool
