@@ -1,0 +1,483 @@
+import type { Locator, Page, Request } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+// Jobs table: removed columns, filter row, highlights, X buttons
+// (docs/jobs-table-sqlite/design.md, scenarios 9-15, 17-19, 30-34; User Flows 1-6;
+// FM-8, FM-16, FM-17, FM-20, FM-21, FM-22; Performance SLA "perf: filtering 500 rows").
+//
+// Mock data: 1001 Acme Corp (+88%), 1002 TechStart (+10%), 1003 BigCo (no growth),
+// 1004 StartupXYZ (-12%), 1005 CloudNine (+30%). X tests only use stubbed rows whose companies
+// and ids never occur in mock data (Trap 36), so real exclusions never change other specs.
+
+const HEADERS = [
+  "Company",
+  "Position",
+  "Published",
+  "Applicants",
+  "Employees",
+  "Growth",
+  "Score",
+  "Location",
+  "Work type",
+  "Status",
+  "URL",
+];
+const TEXT_FILTERS: [string, string][] = [
+  ["company", "Company"],
+  ["position", "Position"],
+  ["published", "Published"],
+  ["location", "Location"],
+  ["work_type", "Work type"],
+  ["lifecycle_status", "Status"],
+  ["url", "URL"],
+];
+const NUMBER_FILTERS: [string, string][] = [
+  ["applicant_count", "Applicants"],
+  ["employees_on_linkedin", "Employees"],
+  ["headcount_growth_pct", "Growth"],
+  ["match_score", "Score"],
+];
+const GOOD_BG = "rgb(212, 237, 218)";
+const GOOD_FG = "rgb(21, 87, 36)";
+const BAD_BG = "rgb(248, 215, 218)";
+const HIGHLIGHT = /\bhl-(good|bad)\b/;
+
+type Row = Record<string, unknown> & { job_id: string; company: string; position: string };
+
+const stubRow = (job_id: string, extra: Record<string, unknown> = {}): Row => ({
+  job_id,
+  company: `Stub Co ${job_id}`,
+  position: `Stub Role ${job_id}`,
+  published: "2 hours ago",
+  applicant_count: "47 applicants",
+  company_size: null,
+  employees_on_linkedin: 100,
+  headcount_growth_pct: null,
+  fast_growing: false,
+  match_score: 80,
+  location: "Tel Aviv",
+  work_type: "Hybrid",
+  salary: "—",
+  url: `https://www.linkedin.com/jobs/view/${job_id}/`,
+  lifecycle_status: null,
+  progress_stage: null,
+  already_applied: null,
+  top_applicant: null,
+  dimmed: false,
+  ...extra,
+});
+
+const table = (page: Page) => page.getByTestId("results-table");
+const rows = (page: Page) => table(page).locator("tbody tr");
+const rowWith = (page: Page, text: string) => rows(page).filter({ hasText: text });
+const applyButton = (page: Page) => page.getByRole("button", { name: /^Apply \(\d+\)$/ });
+const textFilter = (page: Page, label: string) =>
+  page.getByRole("searchbox", { name: `Filter ${label}`, exact: true });
+const minFilter = (page: Page, label: string) =>
+  page.getByRole("spinbutton", { name: `Min ${label}`, exact: true });
+const maxFilter = (page: Page, label: string) =>
+  page.getByRole("spinbutton", { name: `Max ${label}`, exact: true });
+
+/** Header texts of the first header row, without the sort arrows. */
+const headerTexts = (page: Page) =>
+  table(page)
+    .locator("thead tr")
+    .first()
+    .locator("th")
+    .evaluateAll((ths) =>
+      ths.map((th) => (th.textContent || "").replace(/[▲▼↕]/g, "").trim()).filter(Boolean)
+    );
+
+/** The cell of `row` under the column header `col-<key>`. */
+async function cell(page: Page, row: Locator, key: string): Promise<Locator> {
+  const index = await page
+    .getByTestId(`col-${key}`)
+    .evaluate((th) => Array.from(th.parentElement!.children).indexOf(th));
+  return row.locator("td").nth(index);
+}
+
+/** Answer the Search button's NDJSON request with `jobs` in one chunk. */
+async function stubSearch(page: Page, jobs: Row[]) {
+  const lines = [
+    { type: "start", total: jobs.length },
+    { type: "chunk", jobs, processed: jobs.length, total: jobs.length },
+    { type: "done", total: jobs.length },
+  ];
+  await page.route(/\/api\/v1\/search\/?$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/x-ndjson",
+      body: lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+    });
+  });
+}
+
+async function searchStubbed(page: Page, jobs: Row[]) {
+  await stubSearch(page, jobs);
+  await page.getByTestId("search-button").click();
+  await expect(rows(page)).toHaveCount(jobs.length);
+  await expect(page.getByTestId("results-count")).toHaveText(`Total results: ${jobs.length}`);
+}
+
+async function searchDefault(page: Page) {
+  await page.getByTestId("search-button").click();
+  await expect(rows(page)).toHaveCount(2);
+}
+
+async function searchAllFive(page: Page) {
+  await page.getByTestId("min-score").fill("");
+  await page.getByTestId("max-days").fill("");
+  await page.getByTestId("work-onsite").uncheck();
+  await page.getByTestId("work-hybrid").uncheck();
+  await page.getByTestId("search-button").click();
+  await expect(rows(page)).toHaveCount(5);
+}
+
+const isPost = (path: RegExp) => (r: Request) =>
+  r.method() === "POST" && path.test(new URL(r.url()).pathname);
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+});
+
+test("scenario 9 / Flow 1: no Save search button and no Saved: list", async ({ page }) => {
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeVisible();
+  await expect(applyButton(page)).toHaveText("Apply (0)");
+  await expect(page.getByRole("button", { name: "Save search" })).toHaveCount(0);
+  await expect(page.getByTestId("save-search-button")).toHaveCount(0);
+  await expect(page.getByText("Saved:")).toHaveCount(0);
+
+  await searchDefault(page);
+  await expect(page.getByRole("button", { name: "Save search" })).toHaveCount(0);
+  await expect(page.getByText("Saved:")).toHaveCount(0);
+});
+
+test("scenario 10 / FR-1: headers are exactly the remaining columns, with a filter row under them", async ({
+  page,
+}) => {
+  await searchDefault(page);
+  expect(await headerTexts(page)).toEqual(HEADERS);
+  await expect(page.getByTestId("col-company_size")).toHaveCount(0);
+  await expect(page.getByTestId("col-salary")).toHaveCount(0);
+
+  const filterRow = page.getByTestId("filter-row");
+  await expect(filterRow).toBeVisible();
+  const headerCells = await table(page).locator("thead tr").first().locator("th").count();
+  await expect(filterRow.locator("th, td")).toHaveCount(headerCells);
+});
+
+test("Flow 3: every column has its filter control with the documented name and placeholder", async ({
+  page,
+}) => {
+  await searchDefault(page);
+  for (const [key, label] of TEXT_FILTERS) {
+    const input = page.getByTestId(`filter-${key}`);
+    await expect(input).toHaveAttribute("type", "search");
+    await expect(input).toHaveAttribute("placeholder", "contains");
+    await expect(input).toHaveAccessibleName(`Filter ${label}`);
+  }
+  for (const [key, label] of NUMBER_FILTERS) {
+    const min = page.getByTestId(`filter-${key}-min`);
+    const max = page.getByTestId(`filter-${key}-max`);
+    await expect(min).toHaveAttribute("type", "number");
+    await expect(max).toHaveAttribute("type", "number");
+    await expect(min).toHaveAttribute("placeholder", "min");
+    await expect(max).toHaveAttribute("placeholder", "max");
+    await expect(min).toHaveAccessibleName(`Min ${label}`);
+    await expect(max).toHaveAccessibleName(`Max ${label}`);
+  }
+});
+
+test("scenario 11: Filter Company 'acme' shows only 1001; clearing shows all five again", async ({
+  page,
+}) => {
+  await searchAllFive(page);
+  await textFilter(page, "Company").click();
+  await textFilter(page, "Company").fill("acme");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("Role 1001");
+  // Clicking or typing in a filter does not sort.
+  await expect(page.getByTestId("col-company")).not.toHaveAttribute("aria-sort", /.+/);
+
+  await textFilter(page, "Company").fill("");
+  await expect(rows(page)).toHaveCount(5);
+  await expect(page.getByTestId("results-count")).toHaveText("Total results: 5");
+});
+
+test("scenario 12: Min Growth 20 keeps growth >= 20 and hides rows without growth", async ({
+  page,
+}) => {
+  await searchAllFive(page);
+  await minFilter(page, "Growth").fill("20");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rowWith(page, "Role 1001")).toHaveCount(1);
+  await expect(rowWith(page, "Role 1005")).toHaveCount(1);
+  await expect(rowWith(page, "Role 1003")).toHaveCount(0);
+
+  await minFilter(page, "Growth").fill("");
+  await expect(rows(page)).toHaveCount(5);
+});
+
+test("scenario 13: Filter Work type and Min Score combine with AND", async ({ page }) => {
+  await searchStubbed(page, [
+    stubRow("and-a", { position: "AND Hybrid High", work_type: "Hybrid", match_score: 80 }),
+    stubRow("and-b", { position: "AND Hybrid Zero", work_type: "Hybrid", match_score: 0 }),
+    stubRow("and-c", { position: "AND Onsite High", work_type: "On-site", match_score: 80 }),
+  ]);
+
+  await textFilter(page, "Work type").fill("hybrid");
+  await expect(rows(page)).toHaveCount(2);
+  await minFilter(page, "Score").fill("1");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("AND Hybrid High");
+
+  await textFilter(page, "Work type").fill("");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rowWith(page, "AND Hybrid Zero")).toHaveCount(0);
+});
+
+test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows and the selection", async ({
+  page,
+}) => {
+  await searchStubbed(page, [
+    stubRow("e2e-x1", { company: "E2E Excl Co", position: "E2E Excl Role One" }),
+    stubRow("e2e-x2", { company: "E2E EXCL CO", position: "E2E Excl Role Two" }),
+    stubRow("e2e-k1", { company: "E2E Keep Co", position: "E2E Keep Role" }),
+  ]);
+  const first = rowWith(page, "E2E Excl Role One");
+  await first.locator("td").first().locator("input[type=checkbox]").check();
+  await expect(applyButton(page)).toHaveText("Apply (1)");
+
+  const x = page.getByRole("button", { name: "Exclude company E2E Excl Co", exact: true });
+  await expect(x).toHaveText("X");
+  await expect(x).toHaveAttribute("data-testid", "exclude-company");
+  await expect(x).toHaveAttribute("title", "Hide this company now and in future searches");
+
+  const request = page.waitForRequest(isPost(/\/api\/v1\/exclusions\/companies$/));
+  await x.click();
+  expect((await request).postDataJSON()).toEqual({ company: "E2E Excl Co" });
+
+  // Both spellings share the company key: both rows go, the other company stays.
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("E2E Keep Role");
+  await expect(page.getByTestId("results-count")).toHaveText("Total results: 1");
+  await expect(applyButton(page)).toHaveText("Apply (0)");
+});
+
+test("scenario 15: X on a position removes only that row", async ({ page }) => {
+  await searchStubbed(page, [
+    stubRow("e2e-p1", { company: "E2E Pos Co", position: "E2E Pos One" }),
+    stubRow("e2e-p2", { company: "E2E Pos Co", position: "E2E Pos Two" }),
+  ]);
+  const x = page.getByRole("button", { name: "Exclude position E2E Pos One", exact: true });
+  await expect(x).toHaveText("X");
+  await expect(x).toHaveAttribute("data-testid", "exclude-position");
+  await expect(x).toHaveAttribute("title", "Hide this job now and in future searches");
+
+  const request = page.waitForRequest(isPost(/\/api\/v1\/exclusions\/positions$/));
+  await x.click();
+  expect((await request).postDataJSON()).toEqual({
+    position_id: "e2e-p1",
+    company: "E2E Pos Co",
+    position: "E2E Pos One",
+  });
+
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("E2E Pos Two");
+  await expect(page.getByTestId("results-count")).toHaveText("Total results: 1");
+});
+
+const BOUNDARY_ROWS = [
+  stubRow("b1", { position: "Bound A", match_score: 70, headcount_growth_pct: 20 }),
+  stubRow("b2", { position: "Bound B", match_score: 70.1, headcount_growth_pct: 20.1 }),
+  stubRow("b3", { position: "Bound C", match_score: 50, headcount_growth_pct: -5 }),
+  stubRow("b4", { position: "Bound D", match_score: 49.9, headcount_growth_pct: null }),
+  stubRow("b5", { position: "Bound E", match_score: 0 }),
+  stubRow("b6", { position: "Bound F", match_score: 100 }),
+];
+
+test("scenarios 17, 18 / FM-17: Score and Growth highlight boundaries and colors", async ({
+  page,
+}) => {
+  await searchStubbed(page, BOUNDARY_ROWS);
+  const score = (pos: string) => cell(page, rowWith(page, pos), "match_score");
+  const growth = (pos: string) => cell(page, rowWith(page, pos), "headcount_growth_pct");
+
+  await expect(await score("Bound B")).toHaveClass(/\bhl-good\b/);
+  await expect(await score("Bound F")).toHaveClass(/\bhl-good\b/);
+  await expect(await score("Bound D")).toHaveClass(/\bhl-bad\b/);
+  await expect(await score("Bound E")).toHaveClass(/\bhl-bad\b/);
+  await expect(await score("Bound A")).not.toHaveClass(HIGHLIGHT);
+  await expect(await score("Bound C")).not.toHaveClass(HIGHLIGHT);
+
+  await expect(await growth("Bound B")).toHaveClass(/\bhl-good\b/);
+  await expect(await growth("Bound A")).not.toHaveClass(HIGHLIGHT);
+  await expect(await growth("Bound C")).not.toHaveClass(HIGHLIGHT);
+  await expect(await growth("Bound D")).not.toHaveClass(HIGHLIGHT);
+
+  for (const good of [await score("Bound B"), await growth("Bound B")]) {
+    await expect(good).toHaveCSS("background-color", GOOD_BG);
+    await expect(good).toHaveCSS("color", GOOD_FG);
+    await expect(good).toHaveCSS("font-weight", "700");
+  }
+  await expect(await score("Bound D")).toHaveCSS("background-color", BAD_BG);
+});
+
+test("scenario 19: numeric filter bounds are inclusive", async ({ page }) => {
+  await searchStubbed(page, BOUNDARY_ROWS);
+  await minFilter(page, "Score").fill("70");
+  await expect(rows(page)).toHaveCount(3); // 70, 70.1, 100
+  await expect(rowWith(page, "Bound B")).toHaveCount(1);
+  await expect(rowWith(page, "Bound A")).toHaveCount(1);
+
+  await minFilter(page, "Score").fill("");
+  await maxFilter(page, "Score").fill("70");
+  await expect(rows(page)).toHaveCount(4); // 70, 50, 49.9, 0
+  await expect(rowWith(page, "Bound F")).toHaveCount(0);
+
+  await minFilter(page, "Score").fill("70");
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("scenario 30 / FM-16: a null Score shows a dash and no highlight; null Growth is empty", async ({
+  page,
+}) => {
+  await searchStubbed(page, [
+    stubRow("n1", { position: "Null Score Row", match_score: null, headcount_growth_pct: null }),
+    stubRow("n2", { position: "Low Score Row", match_score: 10 }),
+  ]);
+  const nullRow = rowWith(page, "Null Score Row");
+  const score = await cell(page, nullRow, "match_score");
+  const growth = await cell(page, nullRow, "headcount_growth_pct");
+  await expect(score).toHaveText("—");
+  await expect(score).not.toHaveClass(HIGHLIGHT);
+  await expect(growth).toHaveText("");
+  await expect(growth).not.toHaveClass(HIGHLIGHT);
+  await expect(await cell(page, rowWith(page, "Low Score Row"), "match_score")).toHaveClass(
+    /\bhl-bad\b/
+  );
+});
+
+test("scenario 31 / FM-22: literal text filters, null numbers and non-numbers never crash", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await searchStubbed(page, [
+    stubRow("f1", { position: "C++ Developer", applicant_count: "12 applicants" }),
+    stubRow("f2", { position: "Engineer (Backend)", applicant_count: null }),
+    stubRow("f3", { position: "Cpp Lead", applicant_count: "30 applicants" }),
+  ]);
+
+  await textFilter(page, "Position").fill("(");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("Engineer (Backend)");
+  await textFilter(page, "Position").fill("C++");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("C++ Developer");
+  await textFilter(page, "Position").fill("");
+  await expect(rows(page)).toHaveCount(3);
+
+  await minFilter(page, "Applicants").fill("10");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rowWith(page, "Engineer (Backend)")).toHaveCount(0);
+  await minFilter(page, "Applicants").fill("");
+  await expect(rows(page)).toHaveCount(3);
+
+  await minFilter(page, "Score").pressSequentially("abc");
+  await expect(rows(page)).toHaveCount(3);
+  expect(errors).toEqual([]);
+});
+
+test("scenario 34 / FM-20b: header select-all selects only the visible rows", async ({ page }) => {
+  await searchAllFive(page);
+  await textFilter(page, "Company").fill("acme");
+  await expect(rows(page)).toHaveCount(1);
+  await table(page).locator("thead tr").first().locator("input[type=checkbox]").check();
+  await expect(applyButton(page)).toHaveText("Apply (1)");
+});
+
+test("FM-8 (UI): hostile company text renders as literal text", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", async (d) => {
+    dialogs.push(d.message());
+    await d.dismiss();
+  });
+  const hostile = "<img src=x onerror=alert(1)>";
+  await searchStubbed(page, [
+    stubRow("h1", { company: hostile, position: `O'Brien "Lead"` }),
+  ]);
+  const company = await cell(page, rows(page).first(), "company");
+  await expect(company).toContainText(hostile);
+  await expect(rows(page).first()).toContainText(`O'Brien "Lead"`);
+  await expect(table(page).locator("img")).toHaveCount(0);
+  expect(dialogs).toEqual([]);
+});
+
+test("FM-21: a failing X keeps the row, shows the server message and re-enables the button", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/api\/v1\/exclusions\/companies$/, async (route) => {
+    await held;
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: { error: "storage_unavailable", message: "DB down" } }),
+    });
+  });
+  await searchStubbed(page, [stubRow("e2e-f1", { company: "E2E Fail Co", position: "E2E Fail Role" })]);
+
+  const x = page.getByRole("button", { name: "Exclude company E2E Fail Co", exact: true });
+  await x.click();
+  await expect(x).toBeDisabled();
+  release();
+
+  await expect(page.locator(".error")).toContainText("DB down");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(x).toBeEnabled();
+});
+
+test("Flow 6: the Pipeline page has the filter row, no removed columns and no X buttons", async ({
+  page,
+}) => {
+  await page.route(/\/api\/v1\/pipeline(\?.*)?$/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            stubRow("pl-1", { position: "Pipeline Stub Role", lifecycle_status: "in_progress" }),
+          ]),
+        })
+      : route.fallback()
+  );
+  await page.goto("/pipeline");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByTestId("filter-row")).toBeVisible();
+  await expect(page.getByTestId("col-company")).toBeVisible();
+  await expect(page.getByTestId("col-company_size")).toHaveCount(0);
+  await expect(page.getByTestId("col-salary")).toHaveCount(0);
+  await expect(page.getByTestId("exclude-company")).toHaveCount(0);
+  await expect(page.getByTestId("exclude-position")).toHaveCount(0);
+});
+
+test("perf: filtering 500 rows", async ({ page }) => {
+  const jobs = Array.from({ length: 500 }, (_, i) =>
+    stubRow(`perf-${i}`, { company: `Perf Co ${i}`, position: `Perf Role ${i}` })
+  );
+  await searchStubbed(page, jobs);
+
+  const filter = textFilter(page, "Company");
+  await filter.fill("Perf Co 123");
+  const started = Date.now();
+  await expect(rows(page)).toHaveCount(1, { timeout: 2_000 });
+  const elapsed = Date.now() - started;
+
+  await expect(rows(page).first()).toContainText("Perf Role 123");
+  expect(elapsed).toBeLessThan(500);
+});

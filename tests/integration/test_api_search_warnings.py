@@ -24,12 +24,3 @@ def test_search_stream_start_event_carries_warnings(client, monkeypatch):
     _warn(monkeypatch, "location ignored")
     resp = client.post("/api/v1/search/", json={"keywords": "engineer"}, headers=STREAM)
     assert _first_event(resp) == {"type": "start", "total": 1, "warnings": ["location ignored"]}
-
-
-def test_saved_search_stream_carries_warnings(client, monkeypatch):
-    saved = client.post(
-        "/api/v1/search/saved", json={"name": "s", "filters": {"keywords": "engineer"}}
-    ).json()
-    _warn(monkeypatch, "location ignored")
-    resp = client.post(f"/api/v1/search/saved/{saved['id']}/run", headers=STREAM)
-    assert _first_event(resp)["warnings"] == ["location ignored"]

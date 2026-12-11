@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("tagged jobs show Top applicant in the results table", async ({ page }) => {
   await page.goto("/");

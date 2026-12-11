@@ -5,10 +5,12 @@ import json
 import httpx
 import pytest
 
+from backend.config import settings
 from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
 from backend.infrastructure.linkedin_mcp.client import McpClientError, McpHttpClient
 from backend.infrastructure.linkedin_mcp.gateway import McpLinkedInGateway
 from backend.infrastructure.scoring.rules_scorer import RulesMatchScorer
+from backend.infrastructure.sqlite.store import DB_FILE, SqliteStore
 from backend.services.pipeline_service import PipelineService
 from backend.services.search_service import SearchService, SearchServiceError
 from tests.unit.test_pipeline_service import InMemoryJobStore
@@ -213,7 +215,8 @@ async def test_search_reuses_stored_job_details():
     await store.upsert_pipeline(old)
     await store.upsert_pipeline(PipelineJob(job_id="new"))  # seen before, details never loaded
     gateway = _CountingGateway()
-    svc = SearchService(store, None, gateway, _Scorer(), PipelineService(store))
+    sqlite = SqliteStore(settings.data_dir / DB_FILE)
+    svc = SearchService(store, sqlite, gateway, _Scorer(), PipelineService(store, sqlite))
 
     results = await svc.run_search({"keywords": "x"})
 
@@ -229,7 +232,8 @@ async def test_bot_check_reaches_the_api_as_its_own_error_code():
             raise McpClientError("bot check", code="linkedin_blocked")
 
     store = _Store()
-    svc = SearchService(store, None, _Blocked(), _Scorer(), PipelineService(store))
+    sqlite = SqliteStore(settings.data_dir / DB_FILE)
+    svc = SearchService(store, sqlite, _Blocked(), _Scorer(), PipelineService(store, sqlite))
     with pytest.raises(SearchServiceError) as exc:
         await svc.run_search({"keywords": "x"})
     assert exc.value.code == "linkedin_blocked"

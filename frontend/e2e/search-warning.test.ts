@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // The mock backend never drops filters, so the stream is faked here.
 const WARNING = 'LinkedIn ignored the location filter, so "Haifa" was added to the search keywords instead.';

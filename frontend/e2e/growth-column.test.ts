@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 // Company growth (docs/company-growth/design.md, User Flows 1-4, FM-11, FM-13).
 // Mock data: 1001 +88% (Fast growing), 1002 +10%, 1003 none, 1004 -12%, 1005 +30% (Fast growing).
@@ -135,7 +136,9 @@ test("Flow 3 / scenario 8: details panel shows the 2-year growth and the tag", a
   await expect(panel.getByTestId("fast-growing-tag")).toHaveCount(0);
 });
 
-test("FM-13: a saved column order from before this job still shows Growth", async ({ page }) => {
+test("FM-13 / FM-19: a saved column order from before these jobs still shows Growth, without the removed columns", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
 
@@ -148,7 +151,12 @@ test("FM-13: a saved column order from before this job still shows Growth", asyn
   await expect(growthHeader(page)).toBeVisible();
   const keys = await columnKeys(page);
   expect(keys[0]).toBe("match_score");
-  expect(keys.filter((k) => k !== "headcount_growth_pct")).toEqual(OLD_SAVED_ORDER);
+  // Company size and Salary were removed (jobs-table-sqlite FR-1): dropped from the saved order.
+  expect(keys.filter((k) => k !== "headcount_growth_pct")).toEqual(
+    OLD_SAVED_ORDER.filter((k) => k !== "company_size" && k !== "salary")
+  );
+  await expect(page.getByTestId("col-company_size")).toHaveCount(0);
+  await expect(page.getByTestId("col-salary")).toHaveCount(0);
 
   await page.evaluate(() => localStorage.setItem("rr.jobTable.columnOrder", "not json"));
   await page.reload();

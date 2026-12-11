@@ -1,9 +1,10 @@
-from datetime import datetime, timezone
 
 import pytest
 
+from backend.config import settings
 from backend.domain.entities import PipelineJob
 from backend.domain.enums import LifecycleState, ProgressStage
+from backend.infrastructure.sqlite.store import DB_FILE, SqliteStore
 from backend.services.pipeline_service import PipelineService, PipelineServiceError
 
 
@@ -43,7 +44,7 @@ def store() -> InMemoryJobStore:
 
 @pytest.fixture
 def svc(store: InMemoryJobStore) -> PipelineService:
-    return PipelineService(store)
+    return PipelineService(store, SqliteStore(settings.data_dir / DB_FILE))
 
 
 @pytest.mark.asyncio

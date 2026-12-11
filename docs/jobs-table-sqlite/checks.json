@@ -1,0 +1,9 @@
+{"services": {
+  "api": {"steps": [{"name": "uv sync", "cmd": ["uv", "sync", "--extra", "dev"], "timeout": 300},
+                    {"name": "pytest", "cmd": ["uv", "run", "pytest", "-q"], "timeout": 300}],
+          "smoke": {"cmd": ["uv", "run", "uvicorn", "backend.main:app", "--port", "{port}"],
+                    "path": "/api/v1/health", "env": {"MOCK_MCP": "true"}}},
+  "web": {"steps": [{"name": "npm ci", "cmd": ["npm", "ci"], "timeout": 300},
+                    {"name": "build", "cmd": ["npm", "run", "build"], "timeout": 300},
+                    {"name": "playwright install", "cmd": ["npx", "playwright", "install", "chromium"], "timeout": 600},
+                    {"name": "test", "cmd": ["npm", "test"], "timeout": 900}]}}}

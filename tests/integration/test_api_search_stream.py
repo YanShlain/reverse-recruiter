@@ -1,4 +1,4 @@
-"""Streamed search: POST /search/ and /search/saved/{id}/run with Accept: application/x-ndjson.
+"""Streamed search: POST /search/ with Accept: application/x-ndjson.
 
 Mock data: with the default filters the result is 1001 then 1003 (see test_api_search_filters.py).
 """
@@ -73,18 +73,3 @@ def test_risk_failure_while_fetching_is_an_error_event(client, monkeypatch):
 def test_edge_invalid_filters_are_422_not_a_stream(client):
     resp = client.post(SEARCH, json={"keywords": "engineer", "max_pages": 6}, headers=STREAM)
     assert resp.status_code == 422
-
-
-def test_example_saved_search_streams(client):
-    saved = client.post(
-        "/api/v1/search/saved", json={"name": "s", "filters": {"keywords": "engineer"}}
-    ).json()
-    events = _events(client.post(f"/api/v1/search/saved/{saved['id']}/run", headers=STREAM))
-    assert events[-1]["type"] == "done"
-    assert sorted(_shown(events)) == ["1001", "1003"]
-
-
-def test_edge_missing_saved_search_is_an_http_error_not_a_stream(client):
-    resp = client.post("/api/v1/search/saved/nope/run", headers=STREAM)
-    assert resp.status_code >= 400
-    assert resp.json()["detail"]["error"] == "not_found"

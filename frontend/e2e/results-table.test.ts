@@ -1,8 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const table = (page: Page) => page.getByTestId("results-table");
+// The first header row only: the second one holds the column filters.
 const headers = (page: Page) =>
-  table(page).locator("thead th").evaluateAll((ths) =>
+  table(page).locator("thead tr").first().locator("th").evaluateAll((ths) =>
     ths.map((th) => (th.textContent || "").replace(/[▲▼↕]/g, "").trim()).filter(Boolean)
   );
 
@@ -14,12 +16,15 @@ test.beforeEach(async ({ page }) => {
   await expect(table(page).locator("tbody tr")).toHaveCount(2);
 });
 
-test("Employees and Company size columns show the LinkedIn count and the size bucket", async ({ page }) => {
+test("Employees column shows the LinkedIn count; Company size and Salary are gone", async ({ page }) => {
   const cols = await headers(page);
+  expect(cols).not.toContain("Company size");
+  expect(cols).not.toContain("Salary");
+  await expect(page.getByTestId("col-company_size")).toHaveCount(0);
+  await expect(page.getByTestId("col-salary")).toHaveCount(0);
   const row = table(page).locator("tbody tr").nth(0);
   // + 1 for the checkbox column
   await expect(row.locator("td").nth(cols.indexOf("Employees") + 1)).toHaveText("73");
-  await expect(row.locator("td").nth(cols.indexOf("Company size") + 1)).toHaveText("51-200");
 });
 
 test("Employees sorts numerically", async ({ page }) => {

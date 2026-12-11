@@ -4,8 +4,10 @@ import time
 
 import pytest
 
+from backend.config import settings
 from backend.domain.entities import Job, ProfileSnapshot
 from backend.infrastructure.linkedin_mcp.gateway import MockLinkedInGateway
+from backend.infrastructure.sqlite.store import DB_FILE, SqliteStore
 from backend.services.pipeline_service import PipelineService
 from backend.services.search_service import SearchService, date_bucket, parse_age_days
 from tests.unit.test_pipeline_service import InMemoryJobStore
@@ -54,7 +56,8 @@ class _Scorer:
 def _make(specs: dict[str, tuple[str, str, float | None]]):
     store = _Store()
     gw = _Gateway(specs)
-    svc = SearchService(store, None, gw, _Scorer(specs), PipelineService(store))
+    sqlite = SqliteStore(settings.data_dir / DB_FILE)
+    svc = SearchService(store, sqlite, gw, _Scorer(specs), PipelineService(store, sqlite))
     return svc, gw, store
 
 

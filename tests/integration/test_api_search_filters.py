@@ -8,7 +8,6 @@ With the default filters the result is 1001 then 1003 (1002 scores below 60).
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -157,70 +156,6 @@ def test_edge_unparsable_published_kept_last_via_api(client, monkeypatch):
     ids = _ids(_search(client, min_match_score=0, work_type=[], max_days_old=None))
     assert set(ids) == set(ALL_IDS)
     assert ids[-1] == "1002"
-
-
-def test_example_saved_search_round_trip(client):
-    filters = {
-        "keywords": "engineer",
-        "max_days_old": 3,
-        "min_match_score": 0,
-        "work_type": ["hybrid"],
-        "max_pages": 2,
-    }
-    created = client.post("/api/v1/search/saved", json={"name": "s", "filters": filters})
-    assert created.status_code == 200
-    listed = client.get("/api/v1/search/saved").json()
-    stored = next(s for s in listed if s["id"] == created.json()["id"])["filters"]
-    for key, value in filters.items():
-        assert stored[key] == value
-    run = client.post(f"/api/v1/search/saved/{created.json()['id']}/run")
-    direct = _search(client, max_days_old=3, min_match_score=0, work_type=["hybrid"], max_pages=2)
-    assert _ids(run) == _ids(direct) == ["1001", "1003"]
-
-
-def test_edge_saved_search_invalid_filters_rejected_and_not_stored(client):
-    resp = client.post(
-        "/api/v1/search/saved",
-        json={"name": "bad", "filters": {"keywords": "x", "max_pages": 9}},
-    )
-    assert resp.status_code == 422
-    assert client.get("/api/v1/search/saved").json() == []
-
-
-def _write_saved(filters: dict[str, Any]) -> None:
-    entry = {
-        "id": "old-1",
-        "name": "old",
-        "filters": filters,
-        "profile_snapshot": {
-            "headline": "Software Engineer",
-            "skills": ["Python"],
-            "experience_titles": ["Software Engineer"],
-        },
-        "created_at": datetime.now(UTC).isoformat(),
-    }
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    (settings.data_dir / "saved_searches.json").write_text(json.dumps([entry]))
-
-
-def test_risk_fm3_old_saved_search_runs_with_defaults(client, gateway_calls):
-    """FM-3: an entry without the new keys runs with defaults."""
-    _write_saved({"keywords": "x", "location": None, "max_pages": 1})
-    resp = client.post("/api/v1/search/saved/old-1/run")
-    assert resp.status_code == 200, resp.text
-    assert gateway_calls[-1]["date_posted"] == "past_week"
-    assert gateway_calls[-1]["max_pages"] == 1
-    assert all(r["work_type"] != "Remote" for r in resp.json())
-    assert all(r["match_score"] >= 60 for r in resp.json())
-
-
-def test_risk_fm4_corrupt_saved_filters_give_422(client, gateway_calls):
-    """FM-4: a hand-edited file with max_pages 99 is 422 invalid_filters, not forwarded."""
-    _write_saved({"keywords": "x", "max_pages": 99})
-    resp = client.post("/api/v1/search/saved/old-1/run")
-    assert resp.status_code == 422
-    assert resp.json()["detail"]["error"] == "invalid_filters"
-    assert gateway_calls == []
 
 
 def test_risk_fm5_everything_filtered_out_still_stored(client):

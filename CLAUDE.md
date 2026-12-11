@@ -47,6 +47,10 @@ Walkthrough, design and progress are in `docs/search-filters/`. Adds search filt
 
 Adds `headcount_growth_pct` and `fast_growing` to `Job`/`PipelineJob`/`JobRow`. The value is parsed from the LinkedIn Premium insights block in the job text ("N%" / "Company-wide" / "2 year growth") by `domain/company_growth.py`, and `fast_growing` is computed against `FAST_GROWING_THRESHOLD_PCT` (default 30). Stored jobs without the block are refetched by `SearchService._reusable`. The UI gets a "Growth" column in `JobTable.tsx` and a line in `DetailsPanel.tsx`. SyncGTM was dropped. Design, walkthrough, workplan, failure modes and gate commands: `docs/company-growth/` (`walkthrough.md` has the interview deep-dive). Tests are acceptance criteria; do not weaken them.
 
+## Job: jobs-table-sqlite (in progress)
+
+Design, workplan, failure modes and gate commands: `docs/jobs-table-sqlite/` (supersedes the rejected `docs/jobs-table-storage/`). Adds a SQLite file `DATA_DIR/reverse_recruiter.db` (`backend/infrastructure/sqlite/store.py`: `positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`), the endpoints `POST /exclusions/companies`, `POST /exclusions/positions` and `GET /search/last`, and removes saved searches. The results table drops Company size and Salary and gains column filters, Score/Growth highlights and X buttons. Tests are acceptance criteria; do not weaken them.
+
 ## Branching
 
 `dev` is the working branch; PRs target `dev`, not `main` (`main` only holds an unrelated initial commit).

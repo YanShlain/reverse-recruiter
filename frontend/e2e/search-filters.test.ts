@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const isSearch = (r: Request) =>
   r.method() === "POST" && /\/api\/v1\/search\/?$/.test(new URL(r.url()).pathname);

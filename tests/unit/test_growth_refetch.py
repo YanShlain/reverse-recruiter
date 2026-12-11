@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from backend.domain.entities import InterviewEvent, Job, PipelineJob, ProfileSnapshot
+from backend.config import settings
 from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
+from backend.infrastructure.sqlite.store import DB_FILE, SqliteStore
 from backend.services.pipeline_service import PipelineService
 from backend.services.search_service import SearchService
 from tests.unit.test_pipeline_service import InMemoryJobStore
@@ -60,8 +62,8 @@ _NO_FILTERS: dict[str, Any] = {"keywords": "x", "max_days_old": None, "min_match
 
 
 def _service(store: _Store, gateway: _Gateway) -> SearchService:
-    no_saved_searches: Any = None
-    return SearchService(store, no_saved_searches, gateway, _Scorer(), PipelineService(store))
+    sqlite = SqliteStore(settings.data_dir / DB_FILE)
+    return SearchService(store, sqlite, gateway, _Scorer(), PipelineService(store, sqlite))
 
 
 def _stored_with_state(description: str) -> PipelineJob:

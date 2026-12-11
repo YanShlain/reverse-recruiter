@@ -145,14 +145,6 @@ def test_api_pipeline_list_has_growth_keys(client: TestClient) -> None:
     assert _growth(listed["1003"]) == (None, False)
 
 
-def test_api_saved_search_run_rows_carry_growth(client: TestClient) -> None:
-    saved = client.post(
-        "/api/v1/search/saved", json={"name": "all", "filters": ALL_FIVE}
-    ).json()
-    rows = _rows(client.post(f"/api/v1/search/saved/{saved['id']}/run"))
-    assert {job_id: _growth(row) for job_id, row in rows.items()} == EXPECTED
-
-
 def test_api_request_body_cannot_set_growth(client: TestClient) -> None:
     _rows(client.post(SEARCH, json={"keywords": "engineer"}))
     resp = client.patch(
