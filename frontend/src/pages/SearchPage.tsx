@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, type JobRow, type SearchFilters, type SearchProgress } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
@@ -59,10 +59,26 @@ export function SearchPage() {
     };
   }, [loading]);
 
-  const savedQuery = useQuery({
-    queryKey: ["saved"],
-    queryFn: api.listSaved,
-  });
+  // Fill the form once with the last search; defaults stay if there is none or the call fails.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getLastSearch()
+      .then((last) => {
+        if (cancelled || !last) return;
+        setKeywords(last.keywords);
+        setLocation(last.location ?? "");
+        setMaxDays(last.max_days_old?.toString() ?? "");
+        setMinScore(last.min_match_score?.toString() ?? "");
+        setMaxPages(String(last.max_pages));
+        setOnsite(last.work_type.includes("on-site"));
+        setHybrid(last.work_type.includes("hybrid"));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v));
   const filters: SearchFilters = {
@@ -121,11 +137,30 @@ export function SearchPage() {
     },
   });
 
-  const saveMutation = useMutation({
-    mutationFn: () =>
-      api.saveSearch(keywords, { ...filters }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["saved"] }),
-  });
+  const dropRows = (gone: (r: JobRow) => boolean) => {
+    const removed = new Set(rows.filter(gone).map((r) => r.job_id));
+    setRows((prev) => prev.filter((r) => !gone(r)));
+    setSelected((prev) => new Set([...prev].filter((id) => !removed.has(id))));
+  };
+
+  const excludeCompany = async (row: JobRow) => {
+    try {
+      await api.excludeCompany(row.company);
+      const key = row.company.trim().toLowerCase();
+      dropRows((r) => r.company.trim().toLowerCase() === key);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not exclude company");
+    }
+  };
+
+  const excludePosition = async (row: JobRow) => {
+    try {
+      await api.excludePosition({ position_id: row.job_id, company: row.company, position: row.position });
+      dropRows((r) => r.job_id === row.job_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not exclude position");
+    }
+  };
 
   const handlePositionClick = async (job: JobRow) => {
     setSelectedJob(job);
@@ -166,8 +201,6 @@ export function SearchPage() {
             {w}
           </div>
         ))}
-        {saveMutation.isError && <div className="error">{saveMutation.error.message}</div>}
-        {saveMutation.isSuccess && <div data-testid="save-search-success">Saved</div>}
         <div className="search-form">
           <div className="form-row text-row">
             <label className="field">
@@ -250,7 +283,6 @@ export function SearchPage() {
               <button data-testid="search-button" className="primary" onClick={runSearch} disabled={loading}>
                 {loading ? "Searching…" : "Search"}
               </button>
-              <button data-testid="save-search-button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>Save search</button>
               <button
                 disabled={selected.size === 0}
                 onClick={() => applyMutation.mutate()}
@@ -260,28 +292,14 @@ export function SearchPage() {
             </div>
           </div>
         </div>
-        {savedQuery.data && savedQuery.data.length > 0 && (
-          <div className="saved-list">
-            Saved:{" "}
-            {savedQuery.data.map((s) => (
-              <button
-                key={s.id}
-                disabled={loading}
-                onClick={() =>
-                  runStreamed((onChunk) => api.runSavedStream(s.id, onChunk), "Run failed")
-                }
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-        )}
         <div data-testid="results-table" className="table-scroll">
           <JobTable
             rows={rows}
             selected={selected}
             onSelect={setSelected}
             onPositionClick={handlePositionClick}
+            onExcludeCompany={excludeCompany}
+            onExcludePosition={excludePosition}
           />
         </div>
       </div>

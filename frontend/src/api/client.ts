@@ -119,11 +119,11 @@ export interface InterviewEvent {
   notes: string;
 }
 
-export interface SavedSearch {
-  id: string;
-  name: string;
-  filters: Record<string, unknown>;
-  created_at: string;
+export interface LastSearch extends SearchFilters {
+  job_type: string | null;
+  experience_level: string | null;
+  easy_apply: boolean;
+  sort_by: string | null;
 }
 
 export interface ProfileSnapshot {
@@ -142,15 +142,17 @@ export const api = {
   search: (body: Record<string, unknown>) =>
     request<JobRow[]>("/search", { method: "POST", body: JSON.stringify(body) }),
   searchStream: (body: Record<string, unknown>, onChunk: OnChunk) => streamSearch("/search/", body, onChunk),
-  runSavedStream: (id: string, onChunk: OnChunk) =>
-    streamSearch(`/search/saved/${id}/run`, undefined, onChunk),
-  listSaved: () => request<SavedSearch[]>("/search/saved"),
-  saveSearch: (name: string, filters: Record<string, unknown>) =>
-    request<SavedSearch>("/search/saved", {
+  getLastSearch: () => request<LastSearch | null>("/search/last"),
+  excludeCompany: (company: string) =>
+    request<{ company: string; created: boolean }>("/exclusions/companies", {
       method: "POST",
-      body: JSON.stringify({ name, filters }),
+      body: JSON.stringify({ company }),
     }),
-  runSaved: (id: string) => request<JobRow[]>(`/search/saved/${id}/run`, { method: "POST" }),
+  excludePosition: (body: { position_id: string; company: string; position: string }) =>
+    request<{ position_id: string; created: boolean }>("/exclusions/positions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   apply: (jobIds: string[]) =>
     request<{ jobs: { job_id: string; url: string; dimmed?: boolean }[] }>("/apply", {
       method: "POST",

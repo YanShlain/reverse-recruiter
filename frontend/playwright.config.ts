@@ -16,13 +16,13 @@ export default defineConfig({
       command: "uv run uvicorn backend.main:app --port 8000",
       cwd: "..",
       url: "http://localhost:8000/api/v1/health",
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
       env: { MOCK_MCP: "true", DATA_DIR: dataDir },
     },
     {
       command: "npm run dev -- --port 5173",
       url: "http://localhost:5173",
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
     },
   ],
 });
