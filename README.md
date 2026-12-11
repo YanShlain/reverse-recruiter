@@ -155,7 +155,7 @@ Design, walkthrough and progress: [docs/company-growth/](docs/company-growth/).
 
 Base URL: `http://localhost:8000/api/v1`
 
-All examples use `curl`. On Windows, use `curl.exe` in PowerShell or run from Git Bash. Replace `JOB_ID`, `SAVED_ID`, and `EVENT_ID` with values from responses.
+All examples use `curl`. On Windows, use `curl.exe` in PowerShell or run from Git Bash. Replace `JOB_ID` and `EVENT_ID` with values from responses.
 
 ### Health
 
@@ -184,9 +184,7 @@ curl -s -X POST http://localhost:8000/api/v1/session/ensure
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/search/` | Run job search (~25 jobs per page, ranked; can stream in chunks) |
-| GET | `/search/saved` | List saved searches |
-| POST | `/search/saved` | Save current filter set (+ profile snapshot) |
-| POST | `/search/saved/{saved_id}/run` | Re-run a saved search |
+| GET | `/search/last` | The last search body, or `null` |
 
 **Run search** — body fields mirror MCP `search_jobs` (see [docs/original_requirements.md](docs/original_requirements.md)):
 
@@ -196,7 +194,7 @@ curl -s -X POST http://localhost:8000/api/v1/search/ \
   -d "{\"keywords\":\"python developer\",\"location\":\"Remote\",\"easy_apply\":false}"
 ```
 
-**Search filters** (design, walkthrough and progress: [docs/search-filters/](docs/search-filters/)). The same filters apply to saved searches. An omitted field gets its default; an explicit `null` means no restriction (except `max_pages`). Invalid values return 422.
+**Search filters** (design, walkthrough and progress: [docs/search-filters/](docs/search-filters/)). An omitted field gets its default; an explicit `null` means no restriction (except `max_pages`). Invalid values return 422.
 
 | Field | Values | Default |
 |-------|--------|---------|
@@ -209,7 +207,7 @@ Every job on the requested pages is fetched (about 25 per page). Jobs hidden by 
 
 **Location and LinkedIn's redesigned search.** That search ignores the location parameter (the MCP server reports `filters_dropped`). The backend then searches again with `in <location>` appended to the keywords (this also works with boolean `OR` / `NOT` strings), and keeps doing so until restart. The streamed `start` event then carries `"warnings": [...]`, which the UI shows above the results; other dropped filters are reported the same way. The plain JSON response has no warnings.
 
-**Streamed results.** Send `Accept: application/x-ndjson` to `POST /search/` or `POST /search/saved/{id}/run` to get results in chunks while jobs are still being fetched (the UI does this). Each line is one JSON event: `{"type":"start","total":N}` (plus `"warnings"` when there are any), then `{"type":"chunk","jobs":[...],"processed":k,"total":N}` every 5 jobs (only the jobs that pass the filters), then `{"type":"done"}` or `{"type":"error","error":code,"message":...}`. Failures before the first line (expired session, MCP down, invalid filters) are normal HTTP errors. Without that header the response is the usual JSON list.
+**Streamed results.** Send `Accept: application/x-ndjson` to `POST /search/` to get results in chunks while jobs are still being fetched (the UI does this). Each line is one JSON event: `{"type":"start","total":N}` (plus `"warnings"` when there are any), then `{"type":"chunk","jobs":[...],"processed":k,"total":N}` every 5 jobs (only the jobs that pass the filters), then `{"type":"done"}` or `{"type":"error","error":code,"message":...}`. Failures before the first line (expired session, MCP down, invalid filters) are normal HTTP errors. Without that header the response is the usual JSON list.
 
 ```bash
 curl -N -X POST http://localhost:8000/api/v1/search/ \
@@ -223,18 +221,32 @@ curl -s -X POST http://localhost:8000/api/v1/search/ \
   -d "{\"keywords\":\"engineer\",\"max_days_old\":3,\"min_match_score\":0,\"work_type\":[\"hybrid\"],\"max_pages\":2}"
 ```
 
-In the UI, the Search page has inputs for max age (days), min match score, on-site / hybrid checkboxes and pages; "Save search" stores them and the saved button re-runs them.
+In the UI, the Search page has inputs for max age (days), min match score, on-site / hybrid checkboxes and pages, and opens filled with the last search.
 
-**List / save / re-run saved searches:**
+**Last search.** `POST /search/` stores its (validated) body as the last search. `GET /search/last` returns it, or `null` when there is none:
 
 ```bash
-curl -s http://localhost:8000/api/v1/search/saved
+curl -s http://localhost:8000/api/v1/search/last
+```
 
-curl -s -X POST http://localhost:8000/api/v1/search/saved \
+`DATA_DIR/reverse_recruiter.db` (SQLite) holds the tables `positions` (every job a search retrieved), `applications` (one row per job and progress stage, with the date it was set), `excluded_companies`, `excluded_positions` and `last_search`.
+
+### Exclusions
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/exclusions/companies` | Hide a company (case and surrounding spaces ignored) from this and future searches |
+| POST | `/exclusions/positions` | Hide one job id from this and future searches |
+
+Both return 200 with `"created": false` when already excluded, 422 for invalid input and 503 `storage_unavailable` when the database is locked.
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/exclusions/companies \
+  -H "Content-Type: application/json" -d "{\"company\":\"Acme Corp\"}"
+
+curl -s -X POST http://localhost:8000/api/v1/exclusions/positions \
   -H "Content-Type: application/json" \
-  -d "{\"name\":\"Remote Python\",\"filters\":{\"keywords\":\"python\",\"location\":\"Remote\"}}"
-
-curl -s -X POST "http://localhost:8000/api/v1/search/saved/SAVED_ID/run"
+  -d "{\"position_id\":\"1001\",\"company\":\"Acme Corp\",\"position\":\"Engineer\"}"
 ```
 
 ### Apply

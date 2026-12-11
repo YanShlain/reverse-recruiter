@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from backend.domain.entities import InterviewEvent, PipelineJob
 from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
-from backend.domain.repositories import IJobStore
+from backend.domain.repositories import IApplicationStore, IJobStore
 
 
 class PipelineServiceError(Exception):
@@ -14,8 +14,15 @@ class PipelineServiceError(Exception):
 
 
 class PipelineService:
-    def __init__(self, job_store: IJobStore) -> None:
+    def __init__(self, job_store: IJobStore, applications: IApplicationStore) -> None:
         self._jobs = job_store
+        self._applications = applications
+
+    async def _record(self, job: PipelineJob, stage: ProgressStage) -> None:
+        """Write the stage (never a lifecycle state) to the applications table."""
+        await self._applications.record_status(
+            job.job_id, job.company, job.position, stage.value, datetime.now(timezone.utc)
+        )
 
     async def list_pipeline(
         self, lifecycle: str | None = None, include_rejected: bool = False
@@ -42,9 +49,12 @@ class PipelineService:
                 urls.append({"job_id": job_id, "url": job.url, "dimmed": True})
                 continue
             job.lifecycle_status = LifecycleState.IN_PROGRESS
-            if not job.progress_stage:
+            newly_applied = not job.progress_stage
+            if newly_applied:
                 job.progress_stage = ProgressStage.APPLIED
             await self._jobs.upsert_pipeline(job)
+            if newly_applied:
+                await self._record(job, ProgressStage.APPLIED)
             urls.append({"job_id": job_id, "url": job.url})
         return urls
 
@@ -86,6 +96,8 @@ class PipelineService:
         if rejected:
             job.lifecycle_status = LifecycleState.REJECTED
         await self._jobs.upsert_pipeline(job)
+        if progress_stage is not None:
+            await self._record(job, progress_stage)
         return job
 
     async def add_interview(

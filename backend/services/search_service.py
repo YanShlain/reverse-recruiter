@@ -3,13 +3,11 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from pydantic import ValidationError
-
 from backend.domain.company_growth import has_premium_insights
 from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
+from backend.domain.exclusions import company_key
 from backend.domain.gateways import ILinkedInGateway, IMatchScorer
-from backend.domain.repositories import IJobStore, ISavedSearchStore
-from backend.domain.search_filters import SearchFilters
+from backend.domain.repositories import IJobStore, ISearchStore
 from backend.domain.top_applicant import card_key
 from backend.infrastructure.linkedin_mcp.client import McpClientError
 from backend.services.pipeline_service import PipelineService
@@ -112,13 +110,13 @@ class SearchService:
     def __init__(
         self,
         job_store: IJobStore,
-        saved_store: ISavedSearchStore,
+        store: ISearchStore,
         gateway: ILinkedInGateway,
         scorer: IMatchScorer,
         pipeline: PipelineService,
     ) -> None:
         self._jobs = job_store
-        self._saved = saved_store
+        self._store = store
         self._gateway = gateway
         self._scorer = scorer
         self._pipeline = pipeline
@@ -145,11 +143,13 @@ class SearchService:
             job_ids = await self._gateway.search_jobs(args)
         except McpClientError as e:
             raise _service_error(e) from e
+        # Excluded positions are never fetched, scored or stored in the pipeline.
+        excluded_ids = await self._store.excluded_position_ids()
         return SearchRun(
             run_id=str(uuid4()),
             profile=prof,
             # Every page LinkedIn returned; pages can repeat a posting.
-            job_ids=list(dict.fromkeys(job_ids)),
+            job_ids=[i for i in dict.fromkeys(job_ids) if i not in excluded_ids],
             max_days=max_days,
             min_score=filters.get("min_match_score"),
             work_types=filters.get("work_type"),
@@ -177,8 +177,16 @@ class SearchService:
                         job.top_applicant = key in run.top_applicant_cards
                     await self._pipeline.upsert_from_search(job.model_dump())
                     batch.append(job)
+                await self._store.upsert_positions(batch)
+                # Read after fetching so an X clicked while the search runs still applies.
+                keys = await self._store.excluded_company_keys()
+                ids = await self._store.excluded_position_ids()
                 # Every scored job is already stored above; filtering only shapes the response.
-                shown = [j for j in batch if run.keeps(j)]
+                shown = [
+                    j
+                    for j in batch
+                    if run.keeps(j) and company_key(j.company) not in keys and j.job_id not in ids
+                ]
                 merged = await self._jobs.merge_search_snapshot(shown, run.run_id)
                 yield SearchChunk(jobs=merged, processed=min(start + chunk_size, total), total=total)
         except McpClientError as e:
@@ -191,20 +199,3 @@ class SearchService:
         if stored is None or not (force or has_premium_insights(stored.description)):
             return None
         return Job.model_validate(stored.model_dump(include=set(Job.model_fields)))
-
-    async def run_saved(self, saved_search_id: str) -> list[Job]:
-        filters, profile = await self.saved_filters(saved_search_id)
-        return await self.run_search(filters, profile=profile)
-
-    async def saved_filters(self, saved_search_id: str) -> tuple[dict, ProfileSnapshot | None]:
-        """A saved search's filters, re-validated (the file may be hand-edited), and its profile."""
-        saved = await self._saved.get(saved_search_id)
-        if not saved:
-            raise SearchServiceError("Saved search not found", code="not_found")
-        try:
-            filters = SearchFilters.model_validate(saved.filters).model_dump()
-        except ValidationError as e:
-            raise SearchServiceError(
-                "Saved search has invalid filters", code="invalid_filters"
-            ) from e
-        return filters, saved.profile_snapshot

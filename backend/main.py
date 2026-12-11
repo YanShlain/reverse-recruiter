@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.api.middleware.request_logging import RequestLoggingMiddleware
-from backend.api.routers import apply, health, pipeline, search, session
+from backend.api.routers import apply, exclusions, health, pipeline, search, session
 from backend.config import settings
 from backend.logging_config import configure_logging
 
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(search.router, prefix=prefix)
     app.include_router(apply.router, prefix=prefix)
     app.include_router(pipeline.router, prefix=prefix)
+    app.include_router(exclusions.router, prefix=prefix)
     return app
 
 

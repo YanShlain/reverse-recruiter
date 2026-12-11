@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Protocol
 
-from backend.domain.entities import Job, PipelineJob, ProfileSnapshot, SavedSearch
+from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
 
 
 class IJobStore(Protocol):
@@ -17,9 +18,15 @@ class IJobStore(Protocol):
     ) -> list[Job]: ...
 
 
-class ISavedSearchStore(Protocol):
-    async def list(self) -> list[SavedSearch]: ...
+class ISearchStore(Protocol):
+    async def upsert_positions(self, jobs: list[Job]) -> None: ...
 
-    async def save(self, saved: SavedSearch) -> SavedSearch: ...
+    async def excluded_company_keys(self) -> set[str]: ...
 
-    async def get(self, saved_search_id: str) -> SavedSearch | None: ...
+    async def excluded_position_ids(self) -> set[str]: ...
+
+
+class IApplicationStore(Protocol):
+    async def record_status(
+        self, position_id: str, company: str, position_name: str, status: str, changed_at: datetime
+    ) -> None: ...

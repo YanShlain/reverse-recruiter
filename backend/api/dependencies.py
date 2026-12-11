@@ -3,11 +3,10 @@ from pathlib import Path
 
 from backend.config import settings
 from backend.infrastructure.json.job_store import JsonJobStore
-from backend.infrastructure.json.saved_search_store import JsonSavedSearchStore
 from backend.infrastructure.linkedin_mcp.gateway import McpLinkedInGateway, MockLinkedInGateway
 from backend.infrastructure.scoring.rules_scorer import RulesMatchScorer
+from backend.infrastructure.sqlite.store import DB_FILE, SqliteStore
 from backend.services.pipeline_service import PipelineService
-from backend.services.saved_search_service import SavedSearchService
 from backend.services.search_service import SearchService
 
 
@@ -24,8 +23,8 @@ def get_job_store() -> JsonJobStore:
 
 
 @lru_cache
-def get_saved_search_store() -> JsonSavedSearchStore:
-    return JsonSavedSearchStore(get_data_dir())
+def get_sqlite_store() -> SqliteStore:
+    return SqliteStore(get_data_dir() / DB_FILE)
 
 
 @lru_cache
@@ -42,18 +41,13 @@ def get_rules_scorer() -> RulesMatchScorer:
 
 @lru_cache
 def get_pipeline_service() -> PipelineService:
-    return PipelineService(get_job_store())
-
-
-@lru_cache
-def get_saved_search_service() -> SavedSearchService:
-    return SavedSearchService(get_saved_search_store(), get_gateway())
+    return PipelineService(get_job_store(), get_sqlite_store())
 
 
 def get_search_service() -> SearchService:
     return SearchService(
         get_job_store(),
-        get_saved_search_store(),
+        get_sqlite_store(),
         get_gateway(),
         get_rules_scorer(),
         get_pipeline_service(),
@@ -64,8 +58,7 @@ def reset_dependencies() -> None:
     """Clear cached singletons (tests and hot reload)."""
     get_data_dir.cache_clear()
     get_job_store.cache_clear()
-    get_saved_search_store.cache_clear()
+    get_sqlite_store.cache_clear()
     get_gateway.cache_clear()
     get_rules_scorer.cache_clear()
     get_pipeline_service.cache_clear()
-    get_saved_search_service.cache_clear()

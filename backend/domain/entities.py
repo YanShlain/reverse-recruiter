@@ -90,11 +90,3 @@ class ProfileSnapshot(BaseModel):
     experience_titles: list[str] = Field(default_factory=list)
     preferred_work_types: list[str] = Field(default_factory=list)
     raw: dict[str, Any] = Field(default_factory=dict)
-
-
-class SavedSearch(BaseModel):
-    id: str
-    name: str = ""
-    filters: dict[str, Any] = Field(default_factory=dict)
-    profile_snapshot: ProfileSnapshot
-    created_at: datetime

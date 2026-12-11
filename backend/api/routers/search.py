@@ -3,14 +3,12 @@ import logging
 from collections.abc import AsyncIterator
 
 from pydantic import ValidationError
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from backend.api.dependencies import get_saved_search_service, get_search_service
-from backend.api.models import JobRow, SavedSearchCreateRequest, SearchRequest
+from backend.api.dependencies import get_search_service, get_sqlite_store
+from backend.api.models import JobRow, SearchRequest
 from backend.domain.entities import Job
-from backend.domain.search_filters import SearchFilters
-from backend.services.saved_search_service import SavedSearchService
 from backend.services.search_service import SearchService, SearchServiceError
 
 router = APIRouter(prefix="/search", tags=["search"])
@@ -101,6 +99,8 @@ async def run_search(body: SearchRequest, request: Request):
     """Plain JSON by default; with `Accept: application/x-ndjson` results stream in chunks."""
     svc = get_search_service()
     filters = body.model_dump()
+    # Only a validated body is stored; a search that fails later is still the last one used.
+    await get_sqlite_store().save_last_search(body.model_dump(mode="json"))
     if _wants_stream(request):
         return await _stream(svc, filters)
     try:
@@ -110,38 +110,13 @@ async def run_search(body: SearchRequest, request: Request):
     return [_to_row(j) for j in jobs]
 
 
-@router.get("/saved")
-async def list_saved(
-    svc: SavedSearchService = Depends(get_saved_search_service),
-) -> list[dict]:
-    items = await svc.list()
-    return [s.model_dump(mode="json") for s in items]
-
-
-@router.post("/saved")
-async def save_search(
-    body: SavedSearchCreateRequest,
-    svc: SavedSearchService = Depends(get_saved_search_service),
-) -> dict:
+@router.get("/last", response_model=SearchRequest | None)
+async def last_search() -> SearchRequest | None:
+    """The last search, or null when none is stored or the stored value no longer validates."""
+    raw = await get_sqlite_store().get_last_search()
+    if raw is None:
+        return None
     try:
-        filters = SearchFilters.model_validate(body.filters)
-    except ValidationError as e:
-        raise HTTPException(
-            status_code=422, detail=e.errors(include_url=False, include_context=False)
-        ) from e
-    saved = await svc.save(body.name, filters.model_dump())
-    return saved.model_dump(mode="json")
-
-
-@router.post("/saved/{saved_id}/run", response_model=list[JobRow])
-async def run_saved(saved_id: str, request: Request):
-    """Same response formats as `POST /search/`."""
-    svc = get_search_service()
-    try:
-        if _wants_stream(request):
-            filters, profile = await svc.saved_filters(saved_id)
-            return await _stream(svc, filters, profile)
-        jobs = await svc.run_saved(saved_id)
-    except SearchServiceError as e:
-        raise _http_error(e) from e
-    return [_to_row(j) for j in jobs]
+        return SearchRequest.model_validate(raw)
+    except ValidationError:
+        return None
