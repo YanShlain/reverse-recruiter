@@ -342,6 +342,8 @@ Failed requests return JSON such as `{"detail":{"error":"<code>","message":"<tex
 
 See [plan.md](plan.md) and [docs/original_requirements.md](docs/original_requirements.md).
 
-- **Backend:** FastAPI, 3-tier (API → services → JSON/MCP adapters), managed with **uv**
+- **Backend:** FastAPI, 3-tier (API → services → JSON/SQLite/MCP adapters), managed with **uv**
 - **Frontend:** React + Vite + TypeScript
-- **Data:** `data/*.json` (gitignored)
+- **Data:** `data/pipeline_jobs.json` and `data/reverse_recruiter.db` (SQLite: positions, applications, exclusions, last search), gitignored
+
+Jobs table, filters, exclusions and SQLite storage (job `jobs-table-sqlite`): design, walkthrough and progress are in [docs/jobs-table-sqlite/](docs/jobs-table-sqlite/). The results table has a filter row under the headers (text "contains", numeric min/max, in the browser), green/red highlights for Growth and Score, and "X" buttons that hide a company or a job now and in later searches. Run all tests with `uv run pytest` (repo root) and `npm test` (in `frontend/`, mock mode).

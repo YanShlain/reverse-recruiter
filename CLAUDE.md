@@ -18,7 +18,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Company growth / "Fast growing" parsing | `backend/domain/company_growth.py` (entity fields in `domain/entities.py`) |
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`; `backend/infrastructure/sqlite/store.py`: `DATA_DIR/reverse_recruiter.db` (`positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`) (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
-| UI pages | `frontend/src/pages/SearchPage.tsx` (search form, saved searches, apply), `PipelinePage.tsx` (pipeline, confirm) |
+| UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, apply, X exclusions), `PipelinePage.tsx` (pipeline, confirm) |
 | UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (status, progress, interviews); routes `/` and `/pipeline` in `App.tsx` |
 | Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
 | Opening job tabs | `frontend/src/utils/applyBatch.ts` |
@@ -47,9 +47,9 @@ Walkthrough, design and progress are in `docs/search-filters/`. Adds search filt
 
 Adds `headcount_growth_pct` and `fast_growing` to `Job`/`PipelineJob`/`JobRow`. The value is parsed from the LinkedIn Premium insights block in the job text ("N%" / "Company-wide" / "2 year growth") by `domain/company_growth.py`, and `fast_growing` is computed against `FAST_GROWING_THRESHOLD_PCT` (default 30). Stored jobs without the block are refetched by `SearchService._reusable`. The UI gets a "Growth" column in `JobTable.tsx` and a line in `DetailsPanel.tsx`. SyncGTM was dropped. Design, walkthrough, workplan, failure modes and gate commands: `docs/company-growth/` (`walkthrough.md` has the interview deep-dive). Tests are acceptance criteria; do not weaken them.
 
-## Job: jobs-table-sqlite (in progress)
+## Job: jobs-table-sqlite (done)
 
-Design, workplan, failure modes and gate commands: `docs/jobs-table-sqlite/` (supersedes the rejected `docs/jobs-table-storage/`). Adds a SQLite file `DATA_DIR/reverse_recruiter.db` (`backend/infrastructure/sqlite/store.py`: `positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`), the endpoints `POST /exclusions/companies`, `POST /exclusions/positions` and `GET /search/last`, and removes saved searches. The results table drops Company size and Salary and gains column filters, Score/Growth highlights and X buttons. Tests are acceptance criteria; do not weaken them.
+Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/jobs-table-sqlite/` (`walkthrough.md`; supersedes the rejected `docs/jobs-table-storage/`). Adds a SQLite file `DATA_DIR/reverse_recruiter.db` (`backend/infrastructure/sqlite/store.py`: `positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`), the endpoints `POST /exclusions/companies`, `POST /exclusions/positions` and `GET /search/last`, and removes saved searches. The results table drops Company size and Salary and gains column filters, Score/Growth highlights and X buttons. Tests are acceptance criteria; do not weaken them.
 
 ## Branching
 
