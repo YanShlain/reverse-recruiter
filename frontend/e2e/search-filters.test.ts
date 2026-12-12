@@ -155,3 +155,18 @@ test("an API failure shows the error banner (FM-11)", async ({ page }) => {
   await expect(page.locator(".error")).toBeVisible();
   await expect(page.getByTestId("search-button")).toBeEnabled();
 });
+
+test("with no last search the location defaults to Central District, Israel and is sent", async ({ page }) => {
+  await page.route(/\/api\/v1\/search\/last$/, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "null" })
+  );
+  await page.reload();
+  await expect(page.getByTestId("search-location")).toHaveValue("Central District, Israel");
+  const body = await searchAndCapture(page);
+  expect(body.location).toBe("Central District, Israel");
+});
+
+test("the search time is shown as mm:ss", async ({ page }) => {
+  await page.getByTestId("search-button").click();
+  await expect(page.getByTestId("search-elapsed")).toHaveText(/^Search took \d{2}:\d{2}$/);
+});

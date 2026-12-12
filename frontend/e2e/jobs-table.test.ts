@@ -22,17 +22,17 @@ const HEADERS = [
   "Status",
   "URL",
 ];
-const TEXT_FILTERS: [string, string][] = [
+const LIST_FILTERS: [string, string][] = [
   ["company", "Company"],
   ["position", "Position"],
   ["published", "Published"],
+  ["applicant_count", "Applicants"],
   ["location", "Location"],
   ["work_type", "Work type"],
   ["lifecycle_status", "Status"],
   ["url", "URL"],
 ];
-const NUMBER_FILTERS: [string, string][] = [
-  ["applicant_count", "Applicants"],
+const CONDITION_FILTERS: [string, string][] = [
   ["employees_on_linkedin", "Employees"],
   ["headcount_growth_pct", "Growth"],
   ["match_score", "Score"],
@@ -71,12 +71,40 @@ const table = (page: Page) => page.getByTestId("results-table");
 const rows = (page: Page) => table(page).locator("tbody tr");
 const rowWith = (page: Page, text: string) => rows(page).filter({ hasText: text });
 const applyButton = (page: Page) => page.getByRole("button", { name: /^Apply \(\d+\)$/ });
-const textFilter = (page: Page, label: string) =>
-  page.getByRole("searchbox", { name: `Filter ${label}`, exact: true });
-const minFilter = (page: Page, label: string) =>
-  page.getByRole("spinbutton", { name: `Min ${label}`, exact: true });
-const maxFilter = (page: Page, label: string) =>
-  page.getByRole("spinbutton", { name: `Max ${label}`, exact: true });
+const menu = (page: Page) => page.getByTestId("filter-menu");
+const menuValues = (page: Page) => menu(page).getByTestId("filter-values").locator("li label");
+
+async function openMenu(page: Page, key: string) {
+  await page.getByTestId(`filter-btn-${key}`).click();
+  await expect(menu(page)).toBeVisible();
+}
+
+async function closeMenu(page: Page) {
+  await menu(page).getByTestId("filter-done").click();
+  await expect(menu(page)).toHaveCount(0);
+}
+
+/** Keep only the values that contain `text`: Clear, search, Select all (shown). */
+async function onlyValues(page: Page, key: string, text: string) {
+  await openMenu(page, key);
+  await menu(page).getByTestId("filter-clear-all").click();
+  await menu(page).getByTestId("filter-search").fill(text);
+  await menu(page).getByTestId("filter-select-all").click();
+  await closeMenu(page);
+}
+
+async function setCondition(page: Page, key: string, op: "gte" | "lte" | "none", value = "") {
+  await openMenu(page, key);
+  await menu(page).getByTestId("filter-op").selectOption(op);
+  if (op !== "none") await menu(page).getByTestId("filter-value").fill(value);
+  await closeMenu(page);
+}
+
+async function clearFilter(page: Page, key: string) {
+  await openMenu(page, key);
+  await menu(page).getByTestId("filter-reset").click();
+  await closeMenu(page);
+}
 
 /** Header texts of the first header row, without the sort arrows. */
 const headerTexts = (page: Page) =>
@@ -155,88 +183,147 @@ test("scenario 9 / Flow 1: no Save search button and no Saved: list", async ({ p
   await expect(page.getByText("Saved:")).toHaveCount(0);
 });
 
-test("scenario 10 / FR-1: headers are exactly the remaining columns, with a filter row under them", async ({
+test("scenario 10 / FR-1: headers are exactly the remaining columns, each with a filter button", async ({
   page,
 }) => {
   await searchDefault(page);
   expect(await headerTexts(page)).toEqual(HEADERS);
   await expect(page.getByTestId("col-company_size")).toHaveCount(0);
   await expect(page.getByTestId("col-salary")).toHaveCount(0);
-
-  const filterRow = page.getByTestId("filter-row");
-  await expect(filterRow).toBeVisible();
-  const headerCells = await table(page).locator("thead tr").first().locator("th").count();
-  await expect(filterRow.locator("th, td")).toHaveCount(headerCells);
+  for (const [key, label] of [...LIST_FILTERS, ...CONDITION_FILTERS]) {
+    await expect(page.getByTestId(`col-${key}`).getByTestId(`filter-btn-${key}`)).toHaveAccessibleName(
+      `Filter ${label}`
+    );
+  }
 });
 
-test("Flow 3: every column has its filter control with the documented name and placeholder", async ({
+test("Flow 3: Employees, Growth and Score filter by condition; the other columns by values", async ({
   page,
 }) => {
   await searchDefault(page);
-  for (const [key, label] of TEXT_FILTERS) {
-    const input = page.getByTestId(`filter-${key}`);
-    await expect(input).toHaveAttribute("type", "search");
-    await expect(input).toHaveAttribute("placeholder", "contains");
-    await expect(input).toHaveAccessibleName(`Filter ${label}`);
+  for (const [key] of CONDITION_FILTERS) {
+    await openMenu(page, key);
+    await expect(menu(page).getByTestId("filter-op").locator("option")).toHaveText([
+      "None",
+      "Greater than or equal to",
+      "Less than or equal to",
+    ]);
+    await expect(menu(page).getByTestId("filter-value")).toHaveCount(0); // only after picking one
+    await expect(menu(page).getByTestId("filter-search")).toHaveCount(0);
+    await closeMenu(page);
   }
-  for (const [key, label] of NUMBER_FILTERS) {
-    const min = page.getByTestId(`filter-${key}-min`);
-    const max = page.getByTestId(`filter-${key}-max`);
-    await expect(min).toHaveAttribute("type", "number");
-    await expect(max).toHaveAttribute("type", "number");
-    await expect(min).toHaveAttribute("placeholder", "min");
-    await expect(max).toHaveAttribute("placeholder", "max");
-    await expect(min).toHaveAccessibleName(`Min ${label}`);
-    await expect(max).toHaveAccessibleName(`Max ${label}`);
+  for (const [key] of LIST_FILTERS) {
+    await openMenu(page, key);
+    await expect(menu(page).getByTestId("filter-search")).toHaveAttribute("placeholder", "Search");
+    await expect(menu(page).getByTestId("filter-select-all")).toBeVisible();
+    await expect(menu(page).getByTestId("filter-clear-all")).toBeVisible();
+    await expect(menu(page).getByTestId("filter-op")).toHaveCount(0);
+    await closeMenu(page);
   }
 });
 
-test("scenario 11: Filter Company 'acme' shows only 1001; clearing shows all five again", async ({
+test("value list: distinct values, all checked, search narrows the list, Displaying counts it", async ({
+  page,
+}) => {
+  await searchStubbed(page, [
+    stubRow("v1", { location: "Ra'anana, Central District, Israel" }),
+    stubRow("v2", { location: "Kfar Saba, Central District, Israel" }),
+    stubRow("v3", { location: "Ra'anana, Central District, Israel" }),
+    stubRow("v4", { location: "" }),
+  ]);
+  await openMenu(page, "location");
+  await expect(menuValues(page)).toHaveText([
+    "Kfar Saba, Central District, Israel",
+    "Ra'anana, Central District, Israel",
+    "(Blanks)",
+  ]);
+  await expect(menu(page).getByTestId("filter-select-all")).toHaveText("Select all 3");
+  await expect(menu(page).getByText("Displaying 3")).toBeVisible();
+  await expect(menuValues(page).locator("input:checked")).toHaveCount(3);
+
+  await menu(page).getByTestId("filter-search").fill("SABA");
+  await expect(menuValues(page)).toHaveText(["Kfar Saba, Central District, Israel"]);
+  await expect(menu(page).getByText("Displaying 1")).toBeVisible();
+  await expect(rows(page)).toHaveCount(4); // searching alone filters nothing
+
+  await menuValues(page).first().locator("input").uncheck();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rowWith(page, "Stub Role v2")).toHaveCount(0);
+  await expect(page.getByTestId("filter-btn-location")).toHaveClass(/\bactive\b/);
+  await expect(page.getByTestId("filtered-count")).toHaveText("Showing 3 of 4");
+
+  await menu(page).getByTestId("filter-search").fill("");
+  await menu(page).getByTestId("filter-clear-all").click();
+  await expect(rows(page)).toHaveCount(0);
+  await menu(page).getByTestId("filter-select-all").click();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(page.getByTestId("filter-btn-location")).not.toHaveClass(/\bactive\b/);
+});
+
+test("filter menu closes with Done, Escape or a click outside, and the funnel never sorts", async ({
   page,
 }) => {
   await searchAllFive(page);
-  await textFilter(page, "Company").click();
-  await textFilter(page, "Company").fill("acme");
+  await openMenu(page, "company");
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  await openMenu(page, "company");
+  await page.getByRole("heading", { name: "Search" }).click();
+  await expect(menu(page)).toHaveCount(0);
+  await openMenu(page, "company");
+  await page.getByTestId("filter-btn-company").click(); // the funnel again toggles it shut
+  await expect(menu(page)).toHaveCount(0);
+  await expect(page.getByTestId("col-company")).not.toHaveAttribute("aria-sort", /.+/);
+});
+
+test("scenario 11: Company values narrowed to 'acme' show only 1001; clearing shows all five again", async ({
+  page,
+}) => {
+  await searchAllFive(page);
+  await onlyValues(page, "company", "acme");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("Role 1001");
-  // Clicking or typing in a filter does not sort.
+  // Opening or using a filter does not sort.
   await expect(page.getByTestId("col-company")).not.toHaveAttribute("aria-sort", /.+/);
 
-  await textFilter(page, "Company").fill("");
+  await clearFilter(page, "company");
   await expect(rows(page)).toHaveCount(5);
   await expect(page.getByTestId("results-count")).toHaveText("Total results: 5");
 });
 
-test("scenario 12: Min Growth 20 keeps growth >= 20 and hides rows without growth", async ({
+test("scenario 12: Growth >= 20 keeps growth >= 20 and hides rows without growth", async ({
   page,
 }) => {
   await searchAllFive(page);
-  await minFilter(page, "Growth").fill("20");
+  await setCondition(page, "headcount_growth_pct", "gte", "20");
   await expect(rows(page)).toHaveCount(2);
   await expect(rowWith(page, "Role 1001")).toHaveCount(1);
   await expect(rowWith(page, "Role 1005")).toHaveCount(1);
   await expect(rowWith(page, "Role 1003")).toHaveCount(0);
 
-  await minFilter(page, "Growth").fill("");
+  await setCondition(page, "headcount_growth_pct", "none");
   await expect(rows(page)).toHaveCount(5);
 });
 
-test("scenario 13: Filter Work type and Min Score combine with AND", async ({ page }) => {
+test("scenario 13: Work type values and Score >= combine with AND", async ({ page }) => {
   await searchStubbed(page, [
     stubRow("and-a", { position: "AND Hybrid High", work_type: "Hybrid", match_score: 80 }),
     stubRow("and-b", { position: "AND Hybrid Zero", work_type: "Hybrid", match_score: 0 }),
     stubRow("and-c", { position: "AND Onsite High", work_type: "On-site", match_score: 80 }),
   ]);
 
-  await textFilter(page, "Work type").fill("hybrid");
+  await onlyValues(page, "work_type", "hybrid");
   await expect(rows(page)).toHaveCount(2);
-  await minFilter(page, "Score").fill("1");
+  await setCondition(page, "match_score", "gte", "1");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("AND Hybrid High");
 
-  await textFilter(page, "Work type").fill("");
+  await clearFilter(page, "work_type");
   await expect(rows(page)).toHaveCount(2);
   await expect(rowWith(page, "AND Hybrid Zero")).toHaveCount(0);
+
+  await page.getByTestId("clear-filters").click();
+  await expect(rows(page)).toHaveCount(3);
 });
 
 test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows and the selection", async ({
@@ -328,18 +415,14 @@ test("scenarios 17, 18 / FM-17: Score and Growth highlight boundaries and colors
 
 test("scenario 19: numeric filter bounds are inclusive", async ({ page }) => {
   await searchStubbed(page, BOUNDARY_ROWS);
-  await minFilter(page, "Score").fill("70");
+  await setCondition(page, "match_score", "gte", "70");
   await expect(rows(page)).toHaveCount(3); // 70, 70.1, 100
   await expect(rowWith(page, "Bound B")).toHaveCount(1);
   await expect(rowWith(page, "Bound A")).toHaveCount(1);
 
-  await minFilter(page, "Score").fill("");
-  await maxFilter(page, "Score").fill("70");
+  await setCondition(page, "match_score", "lte", "70");
   await expect(rows(page)).toHaveCount(4); // 70, 50, 49.9, 0
   await expect(rowWith(page, "Bound F")).toHaveCount(0);
-
-  await minFilter(page, "Score").fill("70");
-  await expect(rows(page)).toHaveCount(1);
 });
 
 test("scenario 30 / FM-16: a null Score shows a dash and no highlight; null Growth is empty", async ({
@@ -372,29 +455,38 @@ test("scenario 31 / FM-22: literal text filters, null numbers and non-numbers ne
     stubRow("f3", { position: "Cpp Lead", applicant_count: "30 applicants" }),
   ]);
 
-  await textFilter(page, "Position").fill("(");
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText("Engineer (Backend)");
-  await textFilter(page, "Position").fill("C++");
+  await openMenu(page, "position");
+  await menu(page).getByTestId("filter-search").fill("(");
+  await expect(menuValues(page)).toHaveText(["Engineer (Backend)"]);
+  await menu(page).getByTestId("filter-search").fill("C++");
+  await expect(menuValues(page)).toHaveText(["C++ Developer"]);
+  await closeMenu(page);
+  await onlyValues(page, "position", "C++");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("C++ Developer");
-  await textFilter(page, "Position").fill("");
+  await clearFilter(page, "position");
   await expect(rows(page)).toHaveCount(3);
 
-  await minFilter(page, "Applicants").fill("10");
+  // A missing applicant count is a "(Blanks)" value, listed last.
+  await openMenu(page, "applicant_count");
+  await expect(menuValues(page)).toHaveText(["12 applicants", "30 applicants", "(Blanks)"]);
+  await menuValues(page).last().locator("input").uncheck();
+  await closeMenu(page);
   await expect(rows(page)).toHaveCount(2);
   await expect(rowWith(page, "Engineer (Backend)")).toHaveCount(0);
-  await minFilter(page, "Applicants").fill("");
-  await expect(rows(page)).toHaveCount(3);
+  await clearFilter(page, "applicant_count");
 
-  await minFilter(page, "Score").pressSequentially("abc");
+  await openMenu(page, "match_score");
+  await menu(page).getByTestId("filter-op").selectOption("gte");
+  await menu(page).getByTestId("filter-value").pressSequentially("abc");
+  await closeMenu(page);
   await expect(rows(page)).toHaveCount(3);
   expect(errors).toEqual([]);
 });
 
 test("scenario 34 / FM-20b: header select-all selects only the visible rows", async ({ page }) => {
   await searchAllFive(page);
-  await textFilter(page, "Company").fill("acme");
+  await onlyValues(page, "company", "acme");
   await expect(rows(page)).toHaveCount(1);
   await table(page).locator("thead tr").first().locator("input[type=checkbox]").check();
   await expect(applyButton(page)).toHaveText("Apply (1)");
@@ -442,7 +534,7 @@ test("FM-21: a failing X keeps the row, shows the server message and re-enables 
   await expect(x).toBeEnabled();
 });
 
-test("Flow 6: the Pipeline page has the filter row, no removed columns and no X buttons", async ({
+test("Flow 6: the Pipeline page has the filter buttons, no removed columns and no X buttons", async ({
   page,
 }) => {
   await page.route(/\/api\/v1\/pipeline(\?.*)?$/, (route) =>
@@ -458,7 +550,7 @@ test("Flow 6: the Pipeline page has the filter row, no removed columns and no X 
   );
   await page.goto("/pipeline");
   await expect(page.locator("tbody tr")).toHaveCount(1);
-  await expect(page.getByTestId("filter-row")).toBeVisible();
+  await expect(page.getByTestId("filter-btn-company")).toBeVisible();
   await expect(page.getByTestId("col-company")).toBeVisible();
   await expect(page.getByTestId("col-company_size")).toHaveCount(0);
   await expect(page.getByTestId("col-salary")).toHaveCount(0);
@@ -472,12 +564,87 @@ test("perf: filtering 500 rows", async ({ page }) => {
   );
   await searchStubbed(page, jobs);
 
-  const filter = textFilter(page, "Company");
-  await filter.fill("Perf Co 123");
+  await openMenu(page, "company");
+  await expect(menuValues(page)).toHaveCount(500);
+  await menu(page).getByTestId("filter-clear-all").click();
+  await menu(page).getByTestId("filter-search").fill("Perf Co 123");
+  await expect(menuValues(page)).toHaveText(["Perf Co 123"]);
+  await menu(page).getByTestId("filter-select-all").click();
   const started = Date.now();
   await expect(rows(page)).toHaveCount(1, { timeout: 2_000 });
   const elapsed = Date.now() - started;
 
   await expect(rows(page).first()).toContainText("Perf Role 123");
   expect(elapsed).toBeLessThan(500);
+});
+
+const SORT_ROWS = [
+  stubRow("s1", { position: "Sort A", headcount_growth_pct: 50, match_score: 60 }),
+  stubRow("s2", { position: "Sort B", headcount_growth_pct: 50, match_score: 90 }),
+  stubRow("s3", { position: "Sort C", headcount_growth_pct: 10, match_score: 95 }),
+  stubRow("s4", { position: "Sort D", headcount_growth_pct: null, match_score: 99 }),
+];
+const positions = (page: Page) => rows(page).locator(".link-btn").allTextContents();
+
+test("multi-sort: Shift+click adds Score after Growth (highest growth, then highest score)", async ({
+  page,
+}) => {
+  await searchStubbed(page, SORT_ROWS);
+  const growth = page.getByTestId("col-headcount_growth_pct");
+  const score = page.getByTestId("col-match_score");
+  await growth.click();
+  await growth.click(); // descending
+  await score.click({ modifiers: ["Shift"] });
+  await score.click({ modifiers: ["Shift"] }); // descending, still second
+  await expect(growth).toHaveAttribute("aria-sort", "descending");
+  await expect(score).toHaveAttribute("aria-sort", "descending");
+  await expect(growth.getByTestId("sort-rank")).toHaveText("1");
+  await expect(score.getByTestId("sort-rank")).toHaveText("2");
+  // Equal growth is ordered by score; an empty growth stays last.
+  expect(await positions(page)).toEqual(["Sort B", "Sort A", "Sort C", "Sort D"]);
+
+  await score.click({ modifiers: ["Shift"] }); // a third Shift+click drops Score from the sort
+  await expect(score).not.toHaveAttribute("aria-sort", /.+/);
+  await expect(growth.getByTestId("sort-rank")).toHaveCount(0);
+
+  await score.click(); // a plain click sorts by Score alone
+  await expect(growth).not.toHaveAttribute("aria-sort", /.+/);
+  await expect(score).toHaveAttribute("aria-sort", "ascending");
+
+  await page.getByTestId("clear-sort").click();
+  await expect(score).not.toHaveAttribute("aria-sort", /.+/);
+  // Back to the page's own order: same age, so best score first.
+  expect(await positions(page)).toEqual(["Sort D", "Sort C", "Sort B", "Sort A"]);
+});
+
+test("multi-sort from the menus: Sort largest first, then sort by another column", async ({ page }) => {
+  await searchStubbed(page, SORT_ROWS);
+  await openMenu(page, "headcount_growth_pct");
+  await expect(menu(page).getByTestId("then-sort-desc")).toHaveCount(0); // nothing to follow yet
+  await menu(page).getByTestId("sort-desc").click();
+  await expect(menu(page)).toHaveCount(0);
+  await openMenu(page, "match_score");
+  await expect(menu(page).getByTestId("then-sort-desc")).toHaveText("Then sort largest → smallest");
+  await menu(page).getByTestId("then-sort-desc").click();
+  expect(await positions(page)).toEqual(["Sort B", "Sort A", "Sort C", "Sort D"]);
+
+  await openMenu(page, "headcount_growth_pct");
+  await menu(page).getByTestId("sort-remove").click();
+  await expect(page.getByTestId("col-match_score")).toHaveAttribute("aria-sort", "descending");
+  expect(await positions(page)).toEqual(["Sort D", "Sort C", "Sort B", "Sort A"]);
+});
+
+test("cells keep their value on one line and a wide table scrolls sideways", async ({ page }) => {
+  const long = "Principal Backend Software Engineer, Distributed Systems and Platform Infrastructure ".repeat(3);
+  await searchStubbed(page, [stubRow("w1", { position: long.trim() })]);
+  const cellBox = await (await cell(page, rows(page).first(), "position")).boundingBox();
+  const companyBox = await (await cell(page, rows(page).first(), "company")).boundingBox();
+  expect(cellBox!.height).toBeLessThan(companyBox!.height * 1.5); // no wrapping
+  const scroller = table(page).locator(".table-scroll");
+  const { scrollWidth, clientWidth } = await scroller.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  await expect(scroller).toHaveCSS("overflow-x", "auto");
 });

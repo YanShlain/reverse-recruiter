@@ -5,6 +5,13 @@ import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable, publishedAgeMinutes } from "../components/JobTable";
 import { openJobUrls } from "../utils/applyBatch";
 
+/** 83_400 ms -> "01:23"; past an hour the minutes keep counting ("75:02"). */
+function formatDuration(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+}
+
 /** Whole days, as the backend counts them ("5 hours ago" is 0). */
 function ageDays(row: JobRow): number | null {
   const m = publishedAgeMinutes(row.published);
@@ -27,7 +34,7 @@ const DEFAULT_KEYWORDS =
   '"Developer" OR "Team Lead" OR "Team Leader" OR "Software Engineering Manager" OR ' +
   '"SW Engineer" OR "Full Stack Engineer" OR "Back End Developer") ' +
   "NOT (Researcher OR PhD OR Intern)";
-const DEFAULT_LOCATION = "Tel Aviv District, Israel";
+const DEFAULT_LOCATION = "Central District, Israel";
 
 export function SearchPage() {
   const qc = useQueryClient();
@@ -175,14 +182,14 @@ export function SearchPage() {
 
   return (
     <div className={selectedJob ? "page split with-details" : "page split"}>
-      <div className="main-pane">
+      <div className="main-pane fill">
         <div className="page-header">
           <h1>Search</h1>
           <div className="search-status">
             {elapsedMs !== null && (
               <div data-testid="search-elapsed" className={loading ? "running" : ""}>
                 {loading ? "Searching… " : "Search took "}
-                {(elapsedMs / 1000).toFixed(1)}s
+                {formatDuration(elapsedMs)}
               </div>
             )}
             {loading && progress && (
@@ -292,7 +299,7 @@ export function SearchPage() {
             </div>
           </div>
         </div>
-        <div data-testid="results-table" className="table-scroll">
+        <div data-testid="results-table" className="table-area">
           <JobTable
             rows={rows}
             selected={selected}

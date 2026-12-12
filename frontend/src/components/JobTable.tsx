@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JobRow } from "../api/client";
 
 interface Props {
@@ -29,8 +29,11 @@ interface Column {
   sortValue?: (row: JobRow) => SortValue;
   /** Header tooltip prefix; replaces the default text. */
   hint?: string;
-  /** text = case-insensitive "contains" on `filterText`; number = min/max on `sortValue`. */
-  filter?: "text" | "number";
+  /**
+   * list = pick values from a checkbox list of the column's distinct `filterText` values;
+   * condition = ">=" or "<=" a number, compared with `sortValue`.
+   */
+  filter: "list" | "condition";
   filterText?: (row: JobRow) => string;
   cellClass?: (row: JobRow) => string | undefined;
 }
@@ -91,7 +94,7 @@ const COLUMNS: Column[] = [
       </>
     ),
     sortValue: (r) => text(r.company),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.company,
   },
   {
@@ -130,7 +133,7 @@ const COLUMNS: Column[] = [
       </>
     ),
     sortValue: (r) => text(r.position),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.position,
   },
   {
@@ -138,7 +141,7 @@ const COLUMNS: Column[] = [
     label: "Published",
     render: (r) => r.published,
     sortValue: (r) => publishedAgeMinutes(r.published),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.published,
   },
   {
@@ -146,7 +149,8 @@ const COLUMNS: Column[] = [
     label: "Applicants",
     render: (r) => r.applicant_count || "",
     sortValue: (r) => firstNumber(r.applicant_count),
-    filter: "number",
+    filter: "list",
+    filterText: (r) => r.applicant_count ?? "",
   },
   {
     key: "employees_on_linkedin",
@@ -160,7 +164,7 @@ const COLUMNS: Column[] = [
         "—"
       ),
     sortValue: (r) => r.employees_on_linkedin ?? null,
-    filter: "number",
+    filter: "condition",
   },
   {
     key: "headcount_growth_pct",
@@ -184,7 +188,7 @@ const COLUMNS: Column[] = [
       );
     },
     sortValue: (r) => r.headcount_growth_pct ?? null,
-    filter: "number",
+    filter: "condition",
     cellClass: (r) => ((r.headcount_growth_pct ?? 0) > 20 ? "hl-good" : undefined),
   },
   {
@@ -192,7 +196,7 @@ const COLUMNS: Column[] = [
     label: "Score",
     render: (r) => r.match_score?.toFixed(1) ?? "—",
     sortValue: (r) => r.match_score ?? null,
-    filter: "number",
+    filter: "condition",
     cellClass: (r) =>
       r.match_score == null ? undefined : r.match_score > 70 ? "hl-good" : r.match_score < 50 ? "hl-bad" : undefined,
   },
@@ -201,7 +205,7 @@ const COLUMNS: Column[] = [
     label: "Location",
     render: (r) => r.location,
     sortValue: (r) => text(r.location),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.location,
   },
   {
@@ -209,7 +213,7 @@ const COLUMNS: Column[] = [
     label: "Work type",
     render: (r) => r.work_type,
     sortValue: (r) => text(r.work_type),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.work_type,
   },
   {
@@ -217,7 +221,7 @@ const COLUMNS: Column[] = [
     label: "Status",
     render: (r) => r.lifecycle_status && <span className="badge">{r.lifecycle_status}</span>,
     sortValue: (r) => text(r.lifecycle_status),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.lifecycle_status ?? "",
   },
   {
@@ -228,7 +232,7 @@ const COLUMNS: Column[] = [
         Open
       </a>
     ),
-    filter: "text",
+    filter: "list",
     filterText: (r) => r.url,
   },
 ];
@@ -262,15 +266,263 @@ function compareValues(va: SortValue, vb: SortValue, dir: SortDir): number {
   return dir === "asc" ? cmp : -cmp;
 }
 
-interface Bounds {
-  min: string;
-  max: string;
+export interface SortKey {
+  key: string;
+  dir: SortDir;
 }
 
-/** Empty or non-numeric bound = no bound. */
-function bound(v: string): number | null {
-  const n = v.trim() === "" ? NaN : Number(v);
-  return Number.isNaN(n) ? null : n;
+/**
+ * Sort after a header click. A plain click sorts by that column alone and cycles
+ * ascending -> descending -> original order. Shift+click keeps the other sorted columns:
+ * it adds the column last (ascending), flips it to descending, then removes it.
+ */
+export function nextSort(sort: SortKey[], key: string, add: boolean): SortKey[] {
+  const i = sort.findIndex((k) => k.key === key);
+  if (!add) {
+    if (sort.length === 1 && i === 0) return sort[0].dir === "asc" ? [{ key, dir: "desc" }] : [];
+    return [{ key, dir: "asc" }];
+  }
+  if (i < 0) return [...sort, { key, dir: "asc" }];
+  if (sort[i].dir === "asc") return sort.map((k, j) => (j === i ? { key, dir: "desc" } : k));
+  return sort.filter((_, j) => j !== i);
+}
+
+type CondOp = "none" | "gte" | "lte";
+
+interface Condition {
+  op: CondOp;
+  value: string;
+}
+
+const NO_CONDITION: Condition = { op: "none", value: "" };
+const BLANK_LABEL = "(Blanks)";
+
+type RowTest = (r: JobRow) => boolean;
+
+/** The filter of one column, or null when it lets every row through. */
+function columnTest(c: Column, excluded: Set<string> | undefined, cond: Condition | undefined): RowTest | null {
+  if (c.filter === "list") {
+    if (!excluded?.size || !c.filterText) return null;
+    const get = c.filterText;
+    return (r) => !excluded.has(get(r));
+  }
+  if (!cond || cond.op === "none" || cond.value.trim() === "" || !c.sortValue) return null;
+  const n = Number(cond.value);
+  if (Number.isNaN(n)) return null; // an unfinished number filters nothing
+  const get = c.sortValue;
+  const op = cond.op;
+  return (r) => {
+    const v = get(r);
+    if (typeof v !== "number") return false; // an empty value fails a set condition
+    return op === "gte" ? v >= n : v <= n;
+  };
+}
+
+function FunnelIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M1 2h14l-5.5 6.5V14l-3-1.5V8.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+interface MenuProps {
+  column: Column;
+  /** The column's header cell; the menu opens under it and follows it when the table scrolls. */
+  anchor: HTMLElement;
+  /** Distinct values of a list column, already ordered. */
+  values: string[];
+  excluded: Set<string>;
+  condition: Condition;
+  sort: SortKey[];
+  onExcluded: (next: Set<string>) => void;
+  onCondition: (next: Condition) => void;
+  onSort: (next: SortKey[]) => void;
+  onClose: () => void;
+}
+
+const MENU_WIDTH = 290;
+
+/** Sort and filter menu of one column, like a spreadsheet's filter dropdown. Changes apply at once. */
+function FilterMenu({
+  column,
+  anchor,
+  values,
+  excluded,
+  condition,
+  sort,
+  onExcluded,
+  onCondition,
+  onSort,
+  onClose,
+}: MenuProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [rect, setRect] = useState(() => anchor.getBoundingClientRect());
+
+  useEffect(() => {
+    const inside = (t: EventTarget | null) => !!ref.current && t instanceof Node && ref.current.contains(t);
+    const onDown = (e: MouseEvent) => !inside(e.target) && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // The menu is fixed to the window: when the page or table scrolls, move it with its header.
+    const follow = (e: Event) => !inside(e.target) && setRect(anchor.getBoundingClientRect());
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+    };
+  }, [anchor, onClose]);
+
+  const isNumber = column.filter === "condition";
+  const ascLabel = isNumber ? "smallest → largest" : "A → Z";
+  const descLabel = isNumber ? "largest → smallest" : "Z → A";
+  const others = sort.filter((k) => k.key !== column.key);
+  const inSort = others.length !== sort.length;
+  const sortBy = (dir: SortDir, then: boolean) => {
+    onSort([...(then ? others : []), { key: column.key, dir }]);
+    onClose();
+  };
+
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? values.filter((v) => (v || BLANK_LABEL).toLowerCase().includes(needle)) : values;
+  const setShown = (checked: boolean) => {
+    const next = new Set(excluded);
+    shown.forEach((v) => (checked ? next.delete(v) : next.add(v)));
+    onExcluded(next);
+  };
+  const toggleValue = (v: string) => {
+    const next = new Set(excluded);
+    if (next.has(v)) next.delete(v);
+    else next.add(v);
+    onExcluded(next);
+  };
+  const active = isNumber ? columnTest(column, undefined, condition) !== null : excluded.size > 0;
+
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 8));
+  const top = rect.bottom + 2;
+
+  return (
+    <div
+      ref={ref}
+      className="filter-menu"
+      role="dialog"
+      aria-label={`Sort and filter ${column.label}`}
+      data-testid="filter-menu"
+      style={{ left, top, width: MENU_WIDTH, maxHeight: window.innerHeight - top - 8 }}
+    >
+      {column.sortValue && (
+        <div className="menu-section">
+          <button className="menu-item" data-testid="sort-asc" onClick={() => sortBy("asc", false)}>
+            Sort {ascLabel}
+          </button>
+          <button className="menu-item" data-testid="sort-desc" onClick={() => sortBy("desc", false)}>
+            Sort {descLabel}
+          </button>
+          {others.length > 0 && (
+            <>
+              <button className="menu-item" data-testid="then-sort-asc" onClick={() => sortBy("asc", true)}>
+                Then sort {ascLabel}
+              </button>
+              <button className="menu-item" data-testid="then-sort-desc" onClick={() => sortBy("desc", true)}>
+                Then sort {descLabel}
+              </button>
+            </>
+          )}
+          {inSort && (
+            <button
+              className="menu-item"
+              data-testid="sort-remove"
+              onClick={() => {
+                onSort(others);
+                onClose();
+              }}
+            >
+              Remove from sort
+            </button>
+          )}
+        </div>
+      )}
+      {isNumber ? (
+        <div className="menu-section">
+          <div className="menu-title">Filter by condition</div>
+          <select
+            aria-label="Condition"
+            data-testid="filter-op"
+            value={condition.op}
+            onChange={(e) => onCondition({ ...condition, op: e.target.value as CondOp })}
+          >
+            <option value="none">None</option>
+            <option value="gte">Greater than or equal to</option>
+            <option value="lte">Less than or equal to</option>
+          </select>
+          {condition.op !== "none" && (
+            <input
+              type="number"
+              aria-label="Value"
+              data-testid="filter-value"
+              placeholder="Value"
+              autoFocus
+              value={condition.value}
+              onChange={(e) => onCondition({ ...condition, value: e.target.value })}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="menu-section">
+          <div className="menu-title">Filter by values</div>
+          <div className="menu-links">
+            <span>
+              <button className="link-btn" data-testid="filter-select-all" onClick={() => setShown(true)}>
+                Select all {shown.length}
+              </button>
+              {" - "}
+              <button className="link-btn" data-testid="filter-clear-all" onClick={() => setShown(false)}>
+                Clear
+              </button>
+            </span>
+            <span className="menu-count">Displaying {shown.length}</span>
+          </div>
+          <input
+            type="search"
+            aria-label="Search values"
+            data-testid="filter-search"
+            placeholder="Search"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <ul className="value-list" data-testid="filter-values">
+            {shown.map((v) => (
+              <li key={v}>
+                <label>
+                  <input type="checkbox" checked={!excluded.has(v)} onChange={() => toggleValue(v)} />
+                  <span className={v ? undefined : "muted"}>{v || BLANK_LABEL}</span>
+                </label>
+              </li>
+            ))}
+            {shown.length === 0 && <li className="muted">No matching values</li>}
+          </ul>
+        </div>
+      )}
+      <div className="menu-footer">
+        <button
+          data-testid="filter-reset"
+          disabled={!active}
+          onClick={() => (isNumber ? onCondition(NO_CONDITION) : onExcluded(new Set()))}
+        >
+          Clear filter
+        </button>
+        <button className="primary" data-testid="filter-done" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function JobTable({
@@ -281,13 +533,16 @@ export function JobTable({
   onExcludeCompany,
   onExcludePosition,
 }: Props) {
-  const [sort, setSort] = useState<{ key: string; dir: SortDir } | null>(null);
+  const [sort, setSort] = useState<SortKey[]>([]);
   const [order, setOrder] = useState<string[]>(loadOrder);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
-  const [textFilters, setTextFilters] = useState<Record<string, string>>({});
-  const [numFilters, setNumFilters] = useState<Record<string, Bounds>>({});
+  /** Per list column: the values whose checkbox is cleared. New values show up checked. */
+  const [excludedValues, setExcludedValues] = useState<Record<string, Set<string>>>({});
+  const [conditions, setConditions] = useState<Record<string, Condition>>({});
+  const [menu, setMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   useEffect(() => {
     try {
@@ -300,35 +555,60 @@ export function JobTable({
   const columns = order.map((k) => BY_KEY.get(k)!);
   const isDefaultOrder = order.join() === DEFAULT_ORDER.join();
 
-  const filteredRows = useMemo(() => {
-    const tests: ((r: JobRow) => boolean)[] = [];
+  /** Active filters by column key. */
+  const tests = useMemo(() => {
+    const out: Record<string, RowTest> = {};
     for (const c of COLUMNS) {
-      const needle = (textFilters[c.key] ?? "").toLowerCase();
-      if (c.filter === "text" && needle && c.filterText) {
-        const get = c.filterText;
-        tests.push((r) => get(r).toLowerCase().includes(needle));
-      }
-      const b = numFilters[c.key];
-      const lo = b ? bound(b.min) : null;
-      const hi = b ? bound(b.max) : null;
-      if (c.filter === "number" && c.sortValue && (lo !== null || hi !== null)) {
-        const get = c.sortValue;
-        tests.push((r) => {
-          const v = get(r);
-          if (typeof v !== "number") return false; // null fails a set bound
-          return (lo === null || v >= lo) && (hi === null || v <= hi);
-        });
-      }
+      const t = columnTest(c, excludedValues[c.key], conditions[c.key]);
+      if (t) out[c.key] = t;
     }
-    return tests.length ? rows.filter((r) => tests.every((t) => t(r))) : rows;
-  }, [rows, textFilters, numFilters]);
+    return out;
+  }, [excludedValues, conditions]);
+
+  const filteredRows = useMemo(() => {
+    const all = Object.values(tests);
+    return all.length ? rows.filter((r) => all.every((t) => t(r))) : rows;
+  }, [rows, tests]);
 
   const sortedRows = useMemo(() => {
-    const col = sort && BY_KEY.get(sort.key);
-    if (!sort || !col?.sortValue) return filteredRows; // server order: newest first, then score
-    const value = col.sortValue;
-    return [...filteredRows].sort((a, b) => compareValues(value(a), value(b), sort.dir));
+    const keys = sort.flatMap((s) => {
+      const get = BY_KEY.get(s.key)?.sortValue;
+      return get ? [{ get, dir: s.dir }] : [];
+    });
+    if (!keys.length) return filteredRows; // server order: newest first, then score
+    // Array.sort is stable, so rows equal on every key keep the server order.
+    return [...filteredRows].sort((a, b) => {
+      for (const k of keys) {
+        const cmp = compareValues(k.get(a), k.get(b), k.dir);
+        if (cmp) return cmp;
+      }
+      return 0;
+    });
   }, [filteredRows, sort]);
+
+  // The open menu lists the values left by the other columns' filters, plus its own cleared ones.
+  const menuValues = useMemo(() => {
+    const c = menu && BY_KEY.get(menu.key);
+    if (!c || c.filter !== "list" || !c.filterText) return [];
+    const others = Object.entries(tests)
+      .filter(([k]) => k !== c.key)
+      .map(([, t]) => t);
+    const sample = new Map<string, JobRow | null>();
+    for (const r of rows) {
+      const v = c.filterText(r);
+      if (!sample.has(v) && others.every((t) => t(r))) sample.set(v, r);
+    }
+    for (const v of excludedValues[c.key] ?? []) if (!sample.has(v)) sample.set(v, null);
+    const sortValue = c.sortValue;
+    return [...sample.entries()]
+      .sort(([va, ra], [vb, rb]) => {
+        if (!va !== !vb) return va ? -1 : 1; // blanks last
+        const byValue =
+          sortValue && ra && rb ? compareValues(sortValue(ra), sortValue(rb), "asc") : 0;
+        return byValue || va.localeCompare(vb);
+      })
+      .map(([v]) => v);
+  }, [menu, rows, tests, excludedValues]);
 
   const runExclude = (id: string, action: () => Promise<void>) => {
     setPending((p) => new Set(p).add(id));
@@ -347,15 +627,6 @@ export function JobTable({
     excludePosition:
       onExcludePosition && ((r) => runExclude(`p:${r.job_id}`, () => onExcludePosition(r))),
     isPending: (id) => pending.has(id),
-  };
-
-  // Click cycles: ascending -> descending -> original order.
-  const onHeaderClick = (key: string) => {
-    setSort((s) => {
-      if (!s || s.key !== key) return { key, dir: "asc" };
-      if (s.dir === "asc") return { key, dir: "desc" };
-      return null;
-    });
   };
 
   const moveColumn = (from: string, to: string) => {
@@ -382,125 +653,160 @@ export function JobTable({
     onSelect(next);
   };
 
+  const filtering = Object.keys(tests).length > 0;
+  const menuColumn = menu && BY_KEY.get(menu.key);
+
   return (
     <>
       <div className="table-hint">
-        Click a header to sort, drag it to reorder columns.
+        <span>Click a header to sort, Shift+click to add another sort, use the funnel to filter, drag to reorder.</span>
+        {filtering && (
+          <span data-testid="filtered-count">
+            Showing {sortedRows.length} of {rows.length}
+          </span>
+        )}
+        {filtering && (
+          <button
+            className="link-btn"
+            data-testid="clear-filters"
+            onClick={() => {
+              setExcludedValues({});
+              setConditions({});
+            }}
+          >
+            Clear filters
+          </button>
+        )}
+        {sort.length > 0 && (
+          <button className="link-btn" data-testid="clear-sort" onClick={() => setSort([])}>
+            Clear sort
+          </button>
+        )}
         {!isDefaultOrder && (
           <button className="link-btn" data-testid="reset-columns" onClick={() => setOrder(DEFAULT_ORDER)}>
             Reset column order
           </button>
         )}
       </div>
-      <table className="job-table">
-        <thead>
-          <tr>
-            <th>
-              <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} />
-            </th>
-            {columns.map((c) => {
-              const active = sort?.key === c.key;
-              const classes = [
-                c.sortValue ? "sortable" : "",
-                "draggable",
-                dragKey === c.key ? "dragging" : "",
-                dropKey === c.key && dragKey !== c.key ? "drop-target" : "",
-              ];
-              return (
-                <th
-                  key={c.key}
-                  className={classes.filter(Boolean).join(" ")}
-                  data-testid={`col-${c.key}`}
-                  aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragKey(c.key);
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", c.key);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDropKey(c.key);
-                  }}
-                  onDragLeave={() => setDropKey((k) => (k === c.key ? null : k))}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const from = e.dataTransfer.getData("text/plain") || dragKey;
-                    if (from) moveColumn(from, c.key);
-                    setDragKey(null);
-                    setDropKey(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragKey(null);
-                    setDropKey(null);
-                  }}
-                  onClick={c.sortValue ? () => onHeaderClick(c.key) : undefined}
-                  title={c.hint ?? (c.sortValue ? "Click to sort, drag to move" : "Drag to move")}
-                >
-                  {c.label}
-                  {c.sortValue && (
-                    <span className="sort-arrow">
-                      {active ? (sort.dir === "asc" ? " ▲" : " ▼") : " ↕"}
-                    </span>
-                  )}
-                </th>
-              );
-            })}
-          </tr>
-          <tr data-testid="filter-row">
-            <th />
-            {columns.map((c) => (
-              <th key={c.key} className="filter-cell">
-                {c.filter === "text" && (
-                  <input
-                    type="search"
-                    aria-label={`Filter ${c.label}`}
-                    data-testid={`filter-${c.key}`}
-                    placeholder="contains"
-                    value={textFilters[c.key] ?? ""}
-                    onChange={(e) => setTextFilters((f) => ({ ...f, [c.key]: e.target.value }))}
-                  />
-                )}
-                {c.filter === "number" &&
-                  (["min", "max"] as const).map((side) => (
-                    <input
-                      key={side}
-                      type="number"
-                      aria-label={`${side === "min" ? "Min" : "Max"} ${c.label}`}
-                      data-testid={`filter-${c.key}-${side}`}
-                      placeholder={side}
-                      value={numFilters[c.key]?.[side] ?? ""}
-                      onChange={(e) =>
-                        setNumFilters((f) => ({
-                          ...f,
-                          [c.key]: { ...(f[c.key] ?? { min: "", max: "" }), [side]: e.target.value },
-                        }))
-                      }
-                    />
-                  ))}
+      <div className="table-scroll">
+        <table className="job-table">
+          <thead>
+            <tr>
+              <th>
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} />
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedRows.map((row) => (
-            <tr key={row.job_id} className={row.dimmed ? "dimmed" : ""}>
-              <td>
-                <input
-                  type="checkbox"
-                  checked={selected.has(row.job_id)}
-                  onChange={() => toggle(row.job_id)}
-                />
-              </td>
-              {columns.map((c) => (
-                <td key={c.key} className={c.cellClass?.(row)}>
-                  {c.render(row, actions)}
-                </td>
-              ))}
+              {columns.map((c) => {
+                const rank = sort.findIndex((k) => k.key === c.key);
+                const sorted = rank >= 0 ? sort[rank] : null;
+                const classes = [
+                  c.sortValue ? "sortable" : "",
+                  "draggable",
+                  dragKey === c.key ? "dragging" : "",
+                  dropKey === c.key && dragKey !== c.key ? "drop-target" : "",
+                ];
+                return (
+                  <th
+                    key={c.key}
+                    className={classes.filter(Boolean).join(" ")}
+                    data-testid={`col-${c.key}`}
+                    aria-sort={sorted ? (sorted.dir === "asc" ? "ascending" : "descending") : undefined}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragKey(c.key);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", c.key);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDropKey(c.key);
+                    }}
+                    onDragLeave={() => setDropKey((k) => (k === c.key ? null : k))}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = e.dataTransfer.getData("text/plain") || dragKey;
+                      if (from) moveColumn(from, c.key);
+                      setDragKey(null);
+                      setDropKey(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragKey(null);
+                      setDropKey(null);
+                    }}
+                    onClick={c.sortValue ? (e) => setSort((s) => nextSort(s, c.key, e.shiftKey)) : undefined}
+                    title={
+                      c.hint ??
+                      (c.sortValue ? "Click to sort, Shift+click to add to the sort, drag to move" : "Drag to move")
+                    }
+                  >
+                    {c.label}
+                    {c.sortValue && (
+                      <span className="sort-arrow">
+                        {sorted ? (sorted.dir === "asc" ? " ▲" : " ▼") : " ↕"}
+                        {sorted && sort.length > 1 && (
+                          <sup className="sort-rank" data-testid="sort-rank">
+                            {rank + 1}
+                          </sup>
+                        )}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className={tests[c.key] ? "filter-btn active" : "filter-btn"}
+                      aria-label={`Filter ${c.label}`}
+                      aria-expanded={menu?.key === c.key}
+                      data-testid={`filter-btn-${c.key}`}
+                      title={tests[c.key] ? "Filtered: click to change" : "Sort and filter"}
+                      draggable={false}
+                      // Stops the menu's outside-click handler, so a second click closes the menu.
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation(); // not a header click: no sorting
+                        const anchor = e.currentTarget.closest("th")!;
+                        setMenu((m) => (m?.key === c.key ? null : { key: c.key, anchor }));
+                      }}
+                    >
+                      <FunnelIcon />
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {sortedRows.map((row) => (
+              <tr key={row.job_id} className={row.dimmed ? "dimmed" : ""}>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(row.job_id)}
+                    onChange={() => toggle(row.job_id)}
+                  />
+                </td>
+                {columns.map((c) => (
+                  <td key={c.key} className={c.cellClass?.(row)}>
+                    {c.render(row, actions)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {menu && menuColumn && (
+        <FilterMenu
+          key={menu.key}
+          column={menuColumn}
+          anchor={menu.anchor}
+          values={menuValues}
+          excluded={excludedValues[menu.key] ?? new Set()}
+          condition={conditions[menu.key] ?? NO_CONDITION}
+          sort={sort}
+          onExcluded={(next) => setExcludedValues((f) => ({ ...f, [menu.key]: next }))}
+          onCondition={(next) => setConditions((f) => ({ ...f, [menu.key]: next }))}
+          onSort={setSort}
+          onClose={closeMenu}
+        />
+      )}
     </>
   );
 }

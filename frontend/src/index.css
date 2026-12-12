@@ -97,8 +97,10 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* Columns as wide as their longest value; .table-scroll scrolls sideways when that is too wide. */
 .job-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   background: #fff;
 }
@@ -108,6 +110,16 @@ button:disabled {
   border: 1px solid #e8eaed;
   padding: 0.4rem 0.5rem;
   text-align: left;
+  white-space: nowrap;
+}
+
+/* The header stays in view while the rows scroll under it. */
+.job-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+  box-shadow: inset 0 -1px 0 #d5d8de;
 }
 
 .job-table tr.dimmed {
@@ -159,19 +171,6 @@ button:disabled {
 
 .job-table td.hl-bad {
   background: #f8d7da;
-}
-
-.job-table .filter-cell {
-  font-weight: normal;
-}
-
-.job-table .filter-cell input {
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.job-table .filter-cell input[type="number"] {
-  width: 48%;
 }
 
 .x-btn {
@@ -304,7 +303,149 @@ button.primary {
 }
 
 .table-scroll {
-  overflow-x: auto;
+  overflow: auto;
+}
+
+/* The page fills the window and the table area takes the rest of it, so the table's
+   horizontal scrollbar sits at the bottom of the window instead of after the last row. */
+.main-pane.fill {
+  display: flex;
+  flex-direction: column;
+}
+
+.main-pane.fill > * {
+  flex-shrink: 0;
+}
+
+.main-pane.fill > .table-area {
+  flex: 1 0 280px;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+}
+
+.table-area > .table-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  border: 1px solid #e2e4e8;
+  background: #fff;
+}
+
+.sort-rank {
+  font-size: 0.75em;
+  margin-left: 1px;
+}
+
+.filter-btn {
+  margin-left: 0.35rem;
+  padding: 1px 4px;
+  line-height: 1;
+  border: 1px solid transparent;
+  background: none;
+  color: #99a;
+  vertical-align: middle;
+}
+
+.filter-btn:hover {
+  border-color: #ccd;
+  background: #fff;
+  color: #556;
+}
+
+.filter-btn.active {
+  color: #fff;
+  background: #188038;
+  border-color: #188038;
+}
+
+.filter-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #d5d8de;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(20, 30, 50, 0.18);
+  font-weight: normal;
+  white-space: normal;
+  cursor: default;
+}
+
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #eceef1;
+}
+
+.menu-item {
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 0.3rem 0.25rem;
+}
+
+.menu-item:hover {
+  background: #f0f3f8;
+}
+
+.menu-title {
+  font-weight: 600;
+  font-size: 0.9em;
+  color: #445;
+}
+
+.menu-section select,
+.menu-section input[type="number"],
+.menu-section input[type="search"] {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  width: 100%;
+}
+
+.menu-links {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.9em;
+}
+
+.menu-count {
+  color: #778;
+}
+
+.value-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.value-list li {
+  padding: 0.15rem 0;
+}
+
+.value-list label {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.muted {
+  color: #889;
+  font-style: italic;
+}
+
+.menu-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
 }
 
 .close-btn {

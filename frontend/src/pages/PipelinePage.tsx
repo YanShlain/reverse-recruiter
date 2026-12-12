@@ -71,7 +71,7 @@ export function PipelinePage() {
 
   return (
     <div className={selectedJob ? "page split with-details" : "page split"}>
-      <div className="main-pane">
+      <div className="main-pane fill">
         <h1>Pipeline</h1>
         <nav className="subnav">
           {FILTERS.map((f) => (
@@ -120,12 +120,14 @@ export function PipelinePage() {
             Mark rejected
           </button>
         )}
-        <JobTable
-          rows={rows}
-          selected={selected}
-          onSelect={setSelected}
-          onPositionClick={handlePositionClick}
-        />
+        <div className="table-area">
+          <JobTable
+            rows={rows}
+            selected={selected}
+            onSelect={setSelected}
+            onPositionClick={handlePositionClick}
+          />
+        </div>
       </div>
       <DetailsPanel
         job={selectedJob}

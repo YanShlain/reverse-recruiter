@@ -304,6 +304,7 @@ _FILTER_LABELS = {
     "f_EA": "Easy Apply",
     "f_WT": "work type",
     "sortBy": "sort order",
+    "unnamed": "some filters LinkedIn did not name",
 }
 
 
@@ -314,14 +315,17 @@ def _dropped_filters(result: Any) -> list[str]:
     if not isinstance(entry, dict) or entry.get("error_type") != "filters_dropped":
         return []
     match = _DROPPED_NAMES_RE.search(str(entry.get("error_message", "")))
-    # Unreadable message: assume the location is among them, the filter that matters most.
-    return [n.strip() for n in match.group(1).split(",")] if match else ["location"]
+    return [n.strip() for n in match.group(1).split(",")] if match else ["unnamed"]
 
 
 def _location_in_keywords(args: dict[str, Any]) -> dict[str, Any]:
-    """The redesigned LinkedIn search reads the location from the words of the query."""
+    """LinkedIn's redesigned search drops the `location` parameter and reads the place
+    from the words of the query instead ("python developer in Lyon"), as the MCP server's
+    own tool docs advise. Sent that way from the first call, so no search is wasted."""
+    location = args.get("location")
     moved = {k: v for k, v in args.items() if k != "location"}
-    moved["keywords"] = f"{args['keywords']} in {args['location']}"
+    if location:
+        moved["keywords"] = f"{args['keywords']} in {location}"
     return moved
 
 
@@ -340,8 +344,6 @@ class McpLinkedInGateway:
         self._clock = clock
         self._profile: ProfileSnapshot | None = None
         self._profile_at = 0.0
-        # Set once LinkedIn drops the location parameter, so later searches skip that attempt.
-        self._drops_location = False
 
     async def ensure_session(self) -> None:
         await self.get_my_profile()
@@ -365,22 +367,11 @@ class McpLinkedInGateway:
     async def search_jobs(self, filters: dict) -> list[str]:
         args = {k: v for k, v in filters.items() if v is not None}
         args.setdefault("max_pages", 1)
-        location = args.get("location")
-        moved = bool(location) and self._drops_location
-        result = await self._call_search(_location_in_keywords(args) if moved else args)
+        result = await self._call_search(_location_in_keywords(args))
         dropped = _dropped_filters(result)
-        if location and "location" in dropped:
-            self._drops_location = moved = True
-            result = await self._call_search(_location_in_keywords(args))
-            dropped += _dropped_filters(result)
 
         warnings: list[str] = []
-        if moved:
-            warnings.append(
-                f'LinkedIn ignored the location filter, so "{location}" was added to the '
-                "search keywords instead. Check the Location column."
-            )
-        # A location nobody asked for cannot be dropped, so it is handled above.
+        # The location is never sent as a parameter, so it cannot be among the dropped.
         others = dict.fromkeys(_FILTER_LABELS.get(n, n) for n in dropped if n != "location")
         if others:
             warnings.append(
