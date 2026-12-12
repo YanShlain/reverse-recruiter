@@ -28,13 +28,13 @@ def test_list_pipeline_by_lifecycle(client, search_job_ids):
     client.post("/api/v1/apply", json={"job_ids": search_job_ids})
     client.post(
         "/api/v1/pipeline/confirm",
-        json={"job_ids": [search_job_ids[0]], "action": "submitted"},
+        json={"job_ids": [search_job_ids[0]], "action": "applied"},
     )
-    resp = client.get("/api/v1/pipeline", params={"lifecycle": "submitted"})
+    resp = client.get("/api/v1/pipeline", params={"lifecycle": "applied"})
     assert resp.status_code == 200
-    submitted = resp.json()
-    assert any(j["job_id"] == search_job_ids[0] for j in submitted)
-    assert all(j["lifecycle_status"] == "submitted" for j in submitted)
+    applied = resp.json()
+    assert any(j["job_id"] == search_job_ids[0] for j in applied)
+    assert all(j["lifecycle_status"] == "applied" for j in applied)
 
 
 def test_confirm_skipped(client, search_job_ids):

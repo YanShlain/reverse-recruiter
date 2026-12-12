@@ -20,11 +20,11 @@ def test_search_apply_pipeline_flow(client):
 
     confirm_resp = client.post(
         "/api/v1/pipeline/confirm",
-        json={"job_ids": job_ids, "action": "submitted"},
+        json={"job_ids": job_ids, "action": "applied"},
     )
     assert confirm_resp.status_code == 200
     confirmed = confirm_resp.json()
-    assert all(j["lifecycle_status"] == "submitted" for j in confirmed)
+    assert all(j["lifecycle_status"] == "applied" for j in confirmed)
 
 
 def test_search_settings_endpoint_is_gone(client):

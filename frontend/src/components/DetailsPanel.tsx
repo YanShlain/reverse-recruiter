@@ -10,6 +10,14 @@ interface Props {
 
 const STAGES = ["applied", "screening", "interview", "offer", "hired", "withdrawn"];
 
+/** Lifecycle states (the Status column). "applied" = CV sent to this position. */
+const STATUSES: [string, string][] = [
+  ["in_progress", "In progress"],
+  ["applied", "Applied (CV sent)"],
+  ["skipped", "Skipped"],
+  ["rejected", "Rejected"],
+];
+
 export function DetailsPanel({ job, onUpdated, onClose }: Props) {
   const [notes, setNotes] = useState("");
   const [withWhom, setWithWhom] = useState("");
@@ -35,6 +43,11 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
     });
     setNotes("");
     setWithWhom("");
+    onUpdated();
+  };
+
+  const updateStatus = async (status: string) => {
+    await api.updateJob(job.job_id, { lifecycle_status: status });
     onUpdated();
   };
 
@@ -79,6 +92,25 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
           </>
         )}
       </p>
+      <label className="details-field">
+        Status{" "}
+        <select
+          data-testid="details-status"
+          value={job.lifecycle_status ?? ""}
+          onChange={(e) => updateStatus(e.target.value)}
+        >
+          {!job.lifecycle_status && (
+            <option value="" disabled>
+              — not set —
+            </option>
+          )}
+          {STATUSES.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>{" "}
       <label>
         Progress stage{" "}
         <select

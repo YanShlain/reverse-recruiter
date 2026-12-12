@@ -170,3 +170,32 @@ test("the search time is shown as mm:ss", async ({ page }) => {
   await page.getByTestId("search-button").click();
   await expect(page.getByTestId("search-elapsed")).toHaveText(/^Search took \d{2}:\d{2}$/);
 });
+
+test("Stop cancels a running search: no error, the Search button comes back, a new search works", async ({
+  page,
+}) => {
+  let hold = true;
+  await page.route(/\/api\/v1\/search\/?$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    if (hold) return; // LinkedIn is still searching: the request never answers until stopped
+    await route.fallback();
+  });
+  const aborted = page.waitForEvent("requestfailed", (r) => isSearch(r));
+
+  await expect(page.getByTestId("stop-button")).toHaveCount(0); // only while searching
+  await page.getByTestId("search-button").click();
+  await expect(page.getByTestId("stop-button")).toBeVisible();
+  await page.getByTestId("stop-button").click();
+
+  await aborted; // the request was closed, so the backend stops fetching
+  await expect(page.getByTestId("stop-button")).toHaveCount(0);
+  await expect(page.getByTestId("search-button")).toBeEnabled();
+  await expect(page.getByTestId("search-stopped")).toHaveText("Stopped before LinkedIn returned any jobs");
+  await expect(page.getByTestId("search-elapsed")).toHaveText(/^Search stopped after \d{2}:\d{2}$/);
+  await expect(page.locator(".error")).toHaveCount(0);
+
+  hold = false;
+  await page.getByTestId("search-button").click();
+  await expect(page.getByTestId("search-elapsed")).toHaveText(/^Search took \d{2}:\d{2}$/);
+  await expect(page.getByTestId("search-stopped")).toHaveCount(0);
+});

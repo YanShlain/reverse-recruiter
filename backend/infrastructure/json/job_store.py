@@ -2,8 +2,18 @@ import asyncio
 from pathlib import Path
 
 from backend.domain.entities import Job, PipelineJob
-from backend.domain.enums import LifecycleState
+from backend.domain.enums import LEGACY_SUBMITTED, LifecycleState
 from backend.infrastructure.json.atomic import read_json, write_json_atomic
+
+
+def _rename_submitted(data: dict[str, dict]) -> bool:
+    """Rewrite the merged-away "submitted" status as "applied"; True when anything changed."""
+    changed = False
+    for record in data.values():
+        if record.get("lifecycle_status") == LEGACY_SUBMITTED:
+            record["lifecycle_status"] = LifecycleState.APPLIED.value
+            changed = True
+    return changed
 
 
 class JsonJobStore:
@@ -13,7 +23,10 @@ class JsonJobStore:
 
     async def _read_map(self) -> dict[str, dict]:
         async with self._lock:
-            return read_json(self._path, {})
+            data = read_json(self._path, {})
+            if _rename_submitted(data):
+                write_json_atomic(self._path, data)  # converted once, on the first read
+            return data
 
     async def _write_map(self, data: dict[str, dict]) -> None:
         async with self._lock:
@@ -35,14 +48,17 @@ class JsonJobStore:
         ]
         if state is None:
             return sorted(jobs, key=lambda j: j.position)
-        if state == LifecycleState.SUBMITTED.value and include_rejected:
+        try:
+            wanted = LifecycleState(state)  # the old "submitted" means APPLIED
+        except ValueError:
+            return []
+        if wanted == LifecycleState.APPLIED and include_rejected:
             return [
                 j
                 for j in jobs
-                if j.lifecycle_status
-                in (LifecycleState.SUBMITTED, LifecycleState.REJECTED)
+                if j.lifecycle_status in (LifecycleState.APPLIED, LifecycleState.REJECTED)
             ]
-        return [j for j in jobs if j.lifecycle_status and j.lifecycle_status.value == state]
+        return [j for j in jobs if j.lifecycle_status == wanted]
 
     async def upsert_pipeline(self, job: PipelineJob) -> None:
         data = await self._read_map()

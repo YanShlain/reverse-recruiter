@@ -266,7 +266,7 @@ curl -s -X POST http://localhost:8000/api/v1/apply \
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/pipeline` | List pipeline jobs |
-| POST | `/pipeline/confirm` | Confirm apply outcome: `submitted` or `skipped` |
+| POST | `/pipeline/confirm` | Confirm apply outcome: `applied` (CV sent) or `skipped` |
 | GET | `/pipeline/{job_id}` | Job details |
 | PATCH | `/pipeline/{job_id}` | Update lifecycle / stage / rejected |
 | POST | `/pipeline/{job_id}/interviews` | Add interview event |
@@ -277,7 +277,7 @@ curl -s -X POST http://localhost:8000/api/v1/apply \
 
 ```bash
 curl -s "http://localhost:8000/api/v1/pipeline"
-curl -s "http://localhost:8000/api/v1/pipeline?lifecycle=submitted&include_rejected=false"
+curl -s "http://localhost:8000/api/v1/pipeline?lifecycle=applied&include_rejected=false"
 ```
 
 **Confirm** after applying in the browser:
@@ -285,10 +285,10 @@ curl -s "http://localhost:8000/api/v1/pipeline?lifecycle=submitted&include_rejec
 ```bash
 curl -s -X POST http://localhost:8000/api/v1/pipeline/confirm \
   -H "Content-Type: application/json" \
-  -d "{\"job_ids\":[\"1001\"],\"action\":\"submitted\"}"
+  -d "{\"job_ids\":[\"1001\"],\"action\":\"applied\"}"
 ```
 
-`action` must be `submitted` or `skipped`.
+`action` must be `applied` or `skipped` (`submitted`, the old name of `applied`, is still accepted).
 
 **Get / update job:**
 
@@ -300,7 +300,7 @@ curl -s -X PATCH http://localhost:8000/api/v1/pipeline/JOB_ID \
   -d "{\"progress_stage\":\"screening\"}"
 ```
 
-Lifecycle values: `in_progress`, `submitted`, `skipped`, `rejected`. Progress stages: `applied`, `screening`, `interview`, `offer`, `hired`, `withdrawn`.
+Lifecycle values: `in_progress`, `applied` (CV sent; replaces the old `submitted`, which the API still reads as `applied`), `skipped`, `rejected`. Progress stages: `applied`, `screening`, `interview`, `offer`, `hired`, `withdrawn`.
 
 **Interviews:**
 

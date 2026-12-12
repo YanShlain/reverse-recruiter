@@ -71,7 +71,7 @@ def _stored_with_state(description: str) -> PipelineJob:
         job_id="1001",
         position="Engineer",
         description=description,
-        lifecycle_status=LifecycleState.SUBMITTED,
+        lifecycle_status=LifecycleState.APPLIED,
         progress_stage=ProgressStage.INTERVIEW,
         submitted_at=datetime(2026, 11, 1, 10, 0, tzinfo=UTC),
         interviews=[
@@ -86,7 +86,7 @@ def _stored_with_state(description: str) -> PipelineJob:
 
 
 async def test_example_refetch_updates_growth_and_keeps_state() -> None:
-    # Given a submitted job in the interview stage, stored without the insights block
+    # Given an applied job in the interview stage, stored without the insights block
     store = _Store()
     await store.upsert_pipeline(_stored_with_state("Looking for an engineer."))
     text = "Looking for an engineer.\n\n" + BLOCK_88
@@ -101,7 +101,7 @@ async def test_example_refetch_updates_growth_and_keeps_state() -> None:
     assert stored is not None
     assert stored.headcount_growth_pct == 88.0
     assert "Company-wide" in stored.description
-    assert stored.lifecycle_status == LifecycleState.SUBMITTED
+    assert stored.lifecycle_status == LifecycleState.APPLIED
     assert stored.progress_stage == ProgressStage.INTERVIEW
     assert stored.submitted_at == datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
     assert [e.id for e in stored.interviews] == ["ev1"]
@@ -145,7 +145,7 @@ async def test_risk_fm9_empty_refetch_keeps_description_and_state() -> None:
     stored = await store.get_by_job_id("1001")
     assert stored is not None
     assert stored.description == "old text"
-    assert stored.lifecycle_status == LifecycleState.SUBMITTED
+    assert stored.lifecycle_status == LifecycleState.APPLIED
     assert stored.progress_stage == ProgressStage.INTERVIEW
     assert stored.submitted_at == datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
     assert [e.id for e in stored.interviews] == ["ev1"]

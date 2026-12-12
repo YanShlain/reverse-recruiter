@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -65,6 +66,10 @@ async def _stream(svc: SearchService, filters: dict, profile=None) -> StreamingR
     The session check and the LinkedIn search run before the response starts, so
     their failures are still plain HTTP errors (401, 503). Only failures while jobs
     are being fetched arrive as an "error" event; jobs sent before it stay valid.
+
+    Stopping a search = the client closing the connection (the UI's Stop button aborts
+    the request). Starlette then cancels this generator, so no further job is fetched
+    and a LinkedIn page load in progress is abandoned. Jobs already fetched stay stored.
     """
     try:
         run = await svc.start(filters, profile)
@@ -76,12 +81,17 @@ async def _stream(svc: SearchService, filters: dict, profile=None) -> StreamingR
         if run.warnings:
             start["warnings"] = run.warnings
         yield _line(start)
+        processed = 0
         try:
             async for chunk in svc.iter_chunks(run):
+                processed = chunk.processed
                 rows = [_to_row(j).model_dump(mode="json") for j in chunk.jobs]
                 yield _line(
                     {"type": "chunk", "jobs": rows, "processed": chunk.processed, "total": chunk.total}
                 )
+        except asyncio.CancelledError:
+            logger.info("Search stopped by the client after %d of %d jobs", processed, len(run.job_ids))
+            raise
         except SearchServiceError as e:
             yield _line({"type": "error", "error": e.code, "message": e.message})
             return

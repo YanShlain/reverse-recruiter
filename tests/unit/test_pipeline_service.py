@@ -21,12 +21,11 @@ class InMemoryJobStore:
         jobs = [j for j in self._jobs.values() if j.lifecycle_status]
         if state is None:
             return jobs
-        if state == LifecycleState.SUBMITTED.value and include_rejected:
+        if state == LifecycleState.APPLIED.value and include_rejected:
             return [
                 j
                 for j in jobs
-                if j.lifecycle_status
-                in (LifecycleState.SUBMITTED, LifecycleState.REJECTED)
+                if j.lifecycle_status in (LifecycleState.APPLIED, LifecycleState.REJECTED)
             ]
         return [j for j in jobs if j.lifecycle_status and j.lifecycle_status.value == state]
 
@@ -60,16 +59,25 @@ async def test_mark_in_progress_sets_lifecycle(svc: PipelineService, store: InMe
 
 
 @pytest.mark.asyncio
-async def test_confirm_submitted(svc: PipelineService, store: InMemoryJobStore):
+async def test_confirm_applied(svc: PipelineService, store: InMemoryJobStore):
     job = PipelineJob(
         job_id="j1",
         lifecycle_status=LifecycleState.IN_PROGRESS,
         url="https://example.com/j1",
     )
     await store.upsert_pipeline(job)
-    updated = await svc.confirm(["j1"], "submitted")
-    assert updated[0].lifecycle_status == LifecycleState.SUBMITTED
+    updated = await svc.confirm(["j1"], "applied")
+    assert updated[0].lifecycle_status == LifecycleState.APPLIED
     assert updated[0].submitted_at is not None
+
+
+@pytest.mark.asyncio
+async def test_confirm_with_the_old_submitted_action_applies(svc: PipelineService, store: InMemoryJobStore):
+    await store.upsert_pipeline(
+        PipelineJob(job_id="j1", lifecycle_status=LifecycleState.IN_PROGRESS, url="https://example.com/j1")
+    )
+    updated = await svc.confirm(["j1"], "submitted")
+    assert updated[0].lifecycle_status == LifecycleState.APPLIED
 
 
 @pytest.mark.asyncio
@@ -83,7 +91,7 @@ async def test_get_details_not_found(svc: PipelineService):
 async def test_update_rejected(svc: PipelineService, store: InMemoryJobStore):
     job = PipelineJob(
         job_id="j1",
-        lifecycle_status=LifecycleState.SUBMITTED,
+        lifecycle_status=LifecycleState.APPLIED,
         url="https://example.com/j1",
     )
     await store.upsert_pipeline(job)

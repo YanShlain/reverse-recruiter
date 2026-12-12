@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type JobRow, type SearchFilters, type SearchProgress } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable, publishedAgeMinutes } from "../components/JobTable";
@@ -53,6 +53,12 @@ export function SearchPage() {
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
+  /** True when the user pressed Stop on the last search. */
+  const [stopped, setStopped] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Leaving the page stops a running search, so the backend does not keep fetching for nobody.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   // Ticks while a search runs; keeps the final duration on screen afterwards.
   useEffect(() => {
@@ -100,11 +106,15 @@ export function SearchPage() {
   /** Rows appear chunk by chunk while the backend fetches jobs; the table stays sorted. */
   const runStreamed = async (
     start: (
-      onChunk: (jobs: JobRow[], p: SearchProgress, warnings?: string[]) => void
+      onChunk: (jobs: JobRow[], p: SearchProgress, warnings?: string[]) => void,
+      signal: AbortSignal
     ) => Promise<void>,
     failure: string
   ) => {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setLoading(true);
+    setStopped(false);
     setError(null);
     setWarnings([]);
     setProgress(null);
@@ -115,19 +125,25 @@ export function SearchPage() {
         if (w) setWarnings(w);
         setProgress(p);
         if (jobs.length) setRows((prev) => sortRows([...prev, ...jobs]));
-      });
+      }, ctrl.signal);
     } catch (e) {
-      setError(e instanceof Error ? e.message : failure);
+      // Stopped by the user: not an error, and the jobs already shown stay.
+      if (ctrl.signal.aborted) setStopped(true);
+      else setError(e instanceof Error ? e.message : failure);
     } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
       setLoading(false);
     }
   };
 
   const runSearch = () =>
-    runStreamed(async (onChunk) => {
-      await api.ensureSession();
-      await api.searchStream({ ...filters }, onChunk);
+    runStreamed(async (onChunk, signal) => {
+      await api.ensureSession(signal);
+      await api.searchStream({ ...filters }, onChunk, signal);
     }, "Search failed");
+
+  /** Closes the search request; the backend then stops fetching jobs from LinkedIn. */
+  const stopSearch = () => abortRef.current?.abort();
 
   const applyMutation = useMutation({
     mutationFn: async () => {
@@ -175,6 +191,19 @@ export function SearchPage() {
       const full = await api.getJob(job.job_id);
       // Ignore a late response if the panel was closed or switched meanwhile.
       setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? full : prev));
+      // Keep the row in step with a Status changed in the details panel.
+      setRows((prev) =>
+        prev.map((r) =>
+          r.job_id === full.job_id
+            ? {
+                ...r,
+                lifecycle_status: full.lifecycle_status ?? null,
+                progress_stage: full.progress_stage ?? null,
+                dimmed: !!full.lifecycle_status,
+              }
+            : r
+        )
+      );
     } catch {
       setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? job : prev));
     }
@@ -188,13 +217,20 @@ export function SearchPage() {
           <div className="search-status">
             {elapsedMs !== null && (
               <div data-testid="search-elapsed" className={loading ? "running" : ""}>
-                {loading ? "Searching… " : "Search took "}
+                {loading ? "Searching… " : stopped ? "Search stopped after " : "Search took "}
                 {formatDuration(elapsedMs)}
               </div>
             )}
             {loading && progress && (
               <div data-testid="search-progress">
                 Checked {progress.processed} of {progress.total} jobs · {rows.length} shown
+              </div>
+            )}
+            {stopped && !loading && (
+              <div data-testid="search-stopped">
+                {progress
+                  ? `Stopped after checking ${progress.processed} of ${progress.total} jobs`
+                  : "Stopped before LinkedIn returned any jobs"}
               </div>
             )}
             {elapsedMs !== null && !loading && (
@@ -290,6 +326,16 @@ export function SearchPage() {
               <button data-testid="search-button" className="primary" onClick={runSearch} disabled={loading}>
                 {loading ? "Searching…" : "Search"}
               </button>
+              {loading && (
+                <button
+                  data-testid="stop-button"
+                  className="danger"
+                  onClick={stopSearch}
+                  title="Stop fetching jobs; the results found so far stay"
+                >
+                  Stop
+                </button>
+              )}
               <button
                 disabled={selected.size === 0}
                 onClick={() => applyMutation.mutate()}

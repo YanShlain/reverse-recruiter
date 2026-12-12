@@ -38,16 +38,20 @@ type SearchEvent =
  * with the first call, any warnings about how LinkedIn ran the search) as
  * soon as the backend has fetched it. Resolves when the search is done; rejects on
  * an HTTP error or an error event (chunks already received stay valid).
+ * Aborting `signal` stops the search: the connection closes and the backend stops
+ * fetching jobs. The promise then rejects with an AbortError.
  */
 async function streamSearch(
   path: string,
   body: Record<string, unknown> | undefined,
-  onChunk: OnChunk
+  onChunk: OnChunk,
+  signal?: AbortSignal
 ): Promise<void> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   if (!res.ok) throw await errorFrom(res);
   if (!res.body) throw new Error("Search returned no data");
@@ -137,11 +141,12 @@ export interface ProfileSnapshot {
 
 export const api = {
   health: () => request<{ status: string }>("/health"),
-  ensureSession: () =>
-    request<ProfileSnapshot>("/session/ensure", { method: "POST" }),
+  ensureSession: (signal?: AbortSignal) =>
+    request<ProfileSnapshot>("/session/ensure", { method: "POST", signal }),
   search: (body: Record<string, unknown>) =>
     request<JobRow[]>("/search", { method: "POST", body: JSON.stringify(body) }),
-  searchStream: (body: Record<string, unknown>, onChunk: OnChunk) => streamSearch("/search/", body, onChunk),
+  searchStream: (body: Record<string, unknown>, onChunk: OnChunk, signal?: AbortSignal) =>
+    streamSearch("/search/", body, onChunk, signal),
   getLastSearch: () => request<LastSearch | null>("/search/last"),
   excludeCompany: (company: string) =>
     request<{ company: string; created: boolean }>("/exclusions/companies", {
@@ -165,7 +170,7 @@ export const api = {
     const q = params.toString();
     return request<PipelineJob[]>(`/pipeline${q ? `?${q}` : ""}`);
   },
-  confirm: (jobIds: string[], action: "submitted" | "skipped") =>
+  confirm: (jobIds: string[], action: "applied" | "skipped") =>
     request<PipelineJob[]>("/pipeline/confirm", {
       method: "POST",
       body: JSON.stringify({ job_ids: jobIds, action }),

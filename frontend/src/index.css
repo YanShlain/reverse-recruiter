@@ -282,6 +282,16 @@ button.primary {
   color: #fff;
 }
 
+button.danger {
+  background: #fff;
+  border-color: #c5221f;
+  color: #c5221f;
+}
+
+button.danger:hover {
+  background: #fce8e6;
+}
+
 .job-table th.sortable {
   cursor: pointer;
   user-select: none;

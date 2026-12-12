@@ -8,13 +8,15 @@ import { openJobUrls } from "../utils/applyBatch";
 
 const FILTERS = [
   { key: "in_progress", label: "In progress" },
-  { key: "submitted", label: "Submitted" },
+  { key: "applied", label: "Applied" },
   { key: "skipped", label: "Skipped" },
 ] as const;
 
 export function PipelinePage() {
   const [params] = useSearchParams();
-  const filter = params.get("filter") || "in_progress";
+  const rawFilter = params.get("filter") || "in_progress";
+  // "submitted" was merged into "applied"; old links still land on the Applied tab.
+  const filter = rawFilter === "submitted" ? "applied" : rawFilter;
   const includeRejected = params.get("rejected") === "true";
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -23,10 +25,7 @@ export function PipelinePage() {
   const query = useQuery({
     queryKey: ["pipeline", filter, includeRejected],
     queryFn: () =>
-      api.listPipeline(
-        filter === "submitted" ? "submitted" : filter,
-        filter === "submitted" && includeRejected
-      ),
+      api.listPipeline(filter, filter === "applied" && includeRejected),
   });
 
   const rows: JobRow[] = useMemo(
@@ -40,7 +39,7 @@ export function PipelinePage() {
   );
 
   const confirmMutation = useMutation({
-    mutationFn: (action: "submitted" | "skipped") =>
+    mutationFn: (action: "applied" | "skipped") =>
       api.confirm([...selected], action),
     onSuccess: () => {
       setSelected(new Set());
@@ -83,9 +82,9 @@ export function PipelinePage() {
               {f.label}
             </Link>
           ))}
-          {filter === "submitted" && (
+          {filter === "applied" && (
             <Link
-              to="/pipeline?filter=submitted&rejected=true"
+              to="/pipeline?filter=applied&rejected=true"
               className={includeRejected ? "active" : ""}
             >
               Include rejected
@@ -97,9 +96,9 @@ export function PipelinePage() {
             <span>Review queue — confirm after applying on LinkedIn</span>
             <button
               disabled={selected.size === 0}
-              onClick={() => confirmMutation.mutate("submitted")}
+              onClick={() => confirmMutation.mutate("applied")}
             >
-              Confirm submitted
+              Confirm applied
             </button>
             <button
               disabled={selected.size === 0}
@@ -115,7 +114,7 @@ export function PipelinePage() {
             </button>
           </div>
         )}
-        {filter === "submitted" && selectedJob && (
+        {filter === "applied" && selectedJob && (
           <button onClick={() => markRejected(selectedJob.job_id)}>
             Mark rejected
           </button>
@@ -131,7 +130,11 @@ export function PipelinePage() {
       </div>
       <DetailsPanel
         job={selectedJob}
-        onUpdated={() => selectedJob && handlePositionClick(selectedJob)}
+        onUpdated={() => {
+          // A changed Status can move the job to another tab.
+          qc.invalidateQueries({ queryKey: ["pipeline"] });
+          if (selectedJob) handlePositionClick(selectedJob);
+        }}
         onClose={() => setSelectedJob(null)}
       />
     </div>

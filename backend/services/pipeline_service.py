@@ -3,6 +3,19 @@ from uuid import uuid4
 
 from backend.domain.entities import InterviewEvent, PipelineJob
 from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
+
+# States Apply never reopens: the job is returned dimmed instead of becoming in_progress.
+FINISHED_STATES = (
+    LifecycleState.APPLIED,
+    LifecycleState.SKIPPED,
+    LifecycleState.REJECTED,
+)
+# Confirm actions; "submitted" is the old name of "applied", still accepted.
+_CONFIRM = {
+    "applied": LifecycleState.APPLIED,
+    "submitted": LifecycleState.APPLIED,
+    "skipped": LifecycleState.SKIPPED,
+}
 from backend.domain.repositories import IApplicationStore, IJobStore
 
 
@@ -41,11 +54,7 @@ class PipelineService:
             job = await self._jobs.get_by_job_id(job_id)
             if not job:
                 raise PipelineServiceError(f"Job {job_id} not found", code="not_found")
-            if job.lifecycle_status in (
-                LifecycleState.SUBMITTED,
-                LifecycleState.SKIPPED,
-                LifecycleState.REJECTED,
-            ):
+            if job.lifecycle_status in FINISHED_STATES:
                 urls.append({"job_id": job_id, "url": job.url, "dimmed": True})
                 continue
             job.lifecycle_status = LifecycleState.IN_PROGRESS
@@ -61,18 +70,17 @@ class PipelineService:
     async def confirm(
         self, job_ids: list[str], action: str
     ) -> list[PipelineJob]:
-        if action not in ("submitted", "skipped"):
+        state = _CONFIRM.get(action)
+        if state is None:
             raise PipelineServiceError("Invalid action", code="invalid_action")
         updated: list[PipelineJob] = []
         for job_id in job_ids:
             job = await self._jobs.get_by_job_id(job_id)
             if not job:
                 continue
-            if action == "submitted":
-                job.lifecycle_status = LifecycleState.SUBMITTED
+            job.lifecycle_status = state
+            if state == LifecycleState.APPLIED:
                 job.submitted_at = datetime.now(timezone.utc)
-            else:
-                job.lifecycle_status = LifecycleState.SKIPPED
             await self._jobs.upsert_pipeline(job)
             updated.append(job)
         return updated
@@ -89,7 +97,8 @@ class PipelineService:
             raise PipelineServiceError("Job not found", code="not_found")
         if lifecycle_status is not None:
             job.lifecycle_status = lifecycle_status
-            if lifecycle_status == LifecycleState.SUBMITTED and not job.submitted_at:
+            # submitted_at = when the CV went out (field name kept from the "submitted" days).
+            if lifecycle_status == LifecycleState.APPLIED and not job.submitted_at:
                 job.submitted_at = datetime.now(timezone.utc)
         if progress_stage is not None:
             job.progress_stage = progress_stage

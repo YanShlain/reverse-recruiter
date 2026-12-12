@@ -3,6 +3,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from backend.domain.enums import LifecycleState, ProgressStage
 from backend.domain.search_filters import SearchFilters
 
 
@@ -56,8 +57,9 @@ class ConfirmRequest(BaseModel):
 
 
 class PipelineUpdateRequest(BaseModel):
-    lifecycle_status: str | None = None
-    progress_stage: str | None = None
+    # Enums, so an unknown value is a 422 rather than a server error.
+    lifecycle_status: LifecycleState | None = None
+    progress_stage: ProgressStage | None = None
     rejected: bool | None = None
 
 
