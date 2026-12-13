@@ -1,20 +1,15 @@
 STATUS: READY
 
 ## What was built
-Backend steps 1-12 of workplan.md: `LifecycleState` and `lifecycle_status` removed, `ProgressStage.REJECTED` added, `applications` CHECK rebuilt in place (one `BEGIN IMMEDIATE` transaction), `SqliteStore.latest_stages()`, `list_with_stage`, `PipelineService` without apply/confirm, rejected positions dropped in `SearchService.iter_chunks`, `/apply` and `/pipeline/confirm` removed, PATCH maps `sqlite3.OperationalError` to 503. README and CLAUDE.md updated.
+Round 3 fixes only. The review assigned no required backend change. I made two small fixes.
+- `backend/infrastructure/sqlite/store.py`: the migration rollback is now guarded by `conn.in_transaction`. This stops a "no transaction is active" error from hiding the original one.
+- `CLAUDE.md`: removed the stale lifecycle wording (table row and DetailsPanel description).
 
 ## Where each invariant and failure mode is handled
-- FM-1, FM-2: `backend/infrastructure/sqlite/store.py` `SqliteStore._migrate_applications` (lock first, "already has 'rejected'" test inside the lock, rollback on error).
-- FM-3: `backend/infrastructure/json/job_store.py` (no lifecycle read/rewrite; `list_with_stage`).
-- FM-4, FM-5: `SqliteStore.latest_stages` (ROW_NUMBER, `status_changed_at DESC, rowid DESC`).
-- FM-6: `PipelineService._with_stage` / `list_pipeline` (SQLite stage over JSON stage).
-- FM-7, FM-17: `PipelineService.update` (record first, then JSON) and `backend/api/routers/pipeline.py` `update_job` (503).
-- FM-8, FM-9, FM-10: `SearchService.iter_chunks` (latest_stages read per chunk, rejected dropped).
-- FM-11, FM-12: `main.py` (no apply router), `routers/pipeline.py` (no confirm), `models.PipelineUpdateRequest` (enum, other keys ignored).
+Unchanged from round 2. FM-1 and FM-2 (migration) are in `backend/infrastructure/sqlite/store.py:73-100`.
 
 ## Decisions and trade-offs
-- `_APPLICATIONS` DDL template shared by the schema and the rebuild so the CHECK is defined once.
-- Stage overlay is applied on returned jobs only (after upsert), so reads never rewrite JSON.
+I left the other review nits alone to keep the change surgical: the duplicated stage-overlay rule, the redundant `is not None` check, and the `_SCHEMA` format trick.
 
 ## Local check results
-`uv run pytest -q` in the worktree: 328 passed. `grep -rn "LifecycleState\|lifecycle_status\|FINISHED_STATES\|LEGACY_SUBMITTED" backend` is empty.
+`uv run pytest -q`: 328 passed.

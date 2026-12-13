@@ -11,7 +11,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | A REST endpoint | `backend/api/routers/<area>.py` (`health`, `session`, `search`, `exclusions`, `pipeline`); request/response models in `backend/api/models.py` |
 | Wiring (which store/gateway/scorer is used) | `backend/api/dependencies.py` (composition root), app setup and the `/api/v1` prefix in `backend/main.py` |
 | Search flow, caching, scoring order | `backend/services/search_service.py` (`run_search`, `start`, `iter_chunks`, `_reusable`; upserts `positions`, drops excluded companies/ids) |
-| Lifecycle / progress / interview rules | `backend/services/pipeline_service.py`; states in `backend/domain/enums.py` |
+| Progress stage / interview rules | `backend/services/pipeline_service.py`; stages in `backend/domain/enums.py` |
 | Entities (`Job`, `PipelineJob`, `ProfileSnapshot`) | `backend/domain/entities.py`; interfaces in `domain/gateways.py`, `domain/repositories.py` |
 | How LinkedIn page text becomes data | `backend/infrastructure/linkedin_mcp/gateway.py` (parsers + `MockLinkedInGateway`); MCP protocol in `client.py` |
 | Match score | `backend/infrastructure/scoring/rules_scorer.py` (the only scorer; LLM scoring was removed) |
@@ -19,7 +19,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`; `backend/infrastructure/sqlite/store.py`: `DATA_DIR/reverse_recruiter.db` (`positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`) (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
 | UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, X exclusions, Status button opens the details panel), `PipelinePage.tsx` (one table of staged jobs) |
-| UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (status, progress, interviews); routes `/` and `/pipeline` in `App.tsx` |
+| UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (progress stage, interviews); routes `/` and `/pipeline` in `App.tsx` |
 | Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
 | Opening a job on LinkedIn | the Position cell is a link (`target="_blank"`) in `frontend/src/components/JobTable.tsx`; there is no Apply flow |
 | Tests | `tests/unit/` (parsers, scorer, services, MCP client, middleware), `tests/integration/test_api_*.py` (one file per router); fixtures in `tests/conftest.py` |
@@ -51,9 +51,9 @@ Adds `headcount_growth_pct` and `fast_growing` to `Job`/`PipelineJob`/`JobRow`. 
 
 Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/jobs-table-sqlite/` (`walkthrough.md`; supersedes the rejected `docs/jobs-table-storage/`). Adds a SQLite file `DATA_DIR/reverse_recruiter.db` (`backend/infrastructure/sqlite/store.py`: `positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`), the endpoints `POST /exclusions/companies`, `POST /exclusions/positions` and `GET /search/last`, and removes saved searches. The results table drops Company size and Salary and gains column filters, Score/Growth highlights and X buttons. Tests are acceptance criteria; do not weaken them.
 
-## Job: progress-status-column (in progress)
+## Job: progress-status-column (done)
 
-Design, workplan, failure modes and gate commands: `docs/progress-status-column/`. Removes `LifecycleState` (and `POST /apply`, `POST /pipeline/confirm`, the Review queue, Skip, dimming) end to end; adds `ProgressStage.REJECTED` (the `applications` CHECK is rebuilt in place, rows kept). The Status column shows the latest `applications` stage (JSON `progress_stage` as fallback) as a button opening the details panel ("N/A" when none); Position becomes the LinkedIn link; the URL column goes; rejected positions never return in search results. Favicon `frontend/public/favicon.svg`. Tests are acceptance criteria; do not weaken them.
+Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/progress-status-column/` (`walkthrough.md`). Removes `LifecycleState` (and `POST /apply`, `POST /pipeline/confirm`, the Review queue, Skip, dimming) end to end; adds `ProgressStage.REJECTED` (the `applications` CHECK is rebuilt in place, rows kept). The Status column shows the latest `applications` stage (JSON `progress_stage` as fallback) as a button opening the details panel ("N/A" when none); Position becomes the LinkedIn link; the URL column goes; rejected positions never return in search results. Favicon `frontend/public/favicon.svg`. Tests are acceptance criteria; do not weaken them.
 
 ## Branching
 
@@ -129,6 +129,6 @@ Backend is layered (`backend/`):
 
 Error flow: `McpClientError.code` (`session_expired`, `linkedin_blocked`, …) is mapped by services to `SearchServiceError` / `PipelineServiceError`, then by routers to HTTP responses of the form `{"detail": {"error": code, "message": ...}}` (`mcp_unavailable` → 503, `session_expired` → 401, `not_found` → 404).
 
-Pipeline: there is no lifecycle state, Apply or Confirm. A job is in the pipeline when it has a progress stage (`applied` → `screening` → `interview` → `offer`/`hired`/`withdrawn`, or `rejected`), set only through `PATCH /pipeline/{job_id}` with `progress_stage` (the details panel's Progress select, or the Status button). The shown stage is the latest `applications` row (`SqliteStore.latest_stages()`), falling back to the JSON `progress_stage`; `PipelineService.update` writes `applications` first, then the JSON. `rejected` positions are dropped from every search response (`SearchService.iter_chunks`). Re-running a search merges into existing records rather than resetting their state.
+Pipeline: there is no lifecycle state, Apply or Confirm. A job is in the pipeline when it has a progress stage (`applied` → `screening` → `interview` → `offer`/`hired`/`withdrawn`, or `rejected`), set only through `PATCH /pipeline/{job_id}` with `progress_stage` (the details panel's Progress select; the Status button only opens the panel). The shown stage is the latest `applications` row (`SqliteStore.latest_stages()`), falling back to the JSON `progress_stage`; `PipelineService.update` writes `applications` first, then the JSON. `rejected` positions are dropped from every search response (`SearchService.iter_chunks`). Re-running a search merges into existing records rather than resetting their state.
 
 `scripts/` holds ad-hoc tools for poking a live MCP server (`smoke_test.py`, `test_mcp_profile.py`). These are not part of the pytest suite.

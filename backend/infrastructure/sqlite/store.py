@@ -94,7 +94,8 @@ class SqliteStore:
                     conn.execute("ALTER TABLE applications_new RENAME TO applications")
                 conn.execute("COMMIT")
             except BaseException:
-                conn.execute("ROLLBACK")
+                if conn.in_transaction:  # SQLite may already have rolled back on its own
+                    conn.execute("ROLLBACK")
                 raise
         finally:
             conn.close()

@@ -19,15 +19,22 @@ export function PipelinePage() {
   );
 
   const openDetails = async (job: JobRow) => {
-    const full = await api.getJob(job.job_id);
-    setSelectedJob(full);
+    setSelectedJob(job);
+    try {
+      const full = await api.getJob(job.job_id);
+      setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? full : prev));
+    } catch {
+      setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? job : prev));
+    }
   };
 
   return (
     <div className={selectedJob ? "page split with-details" : "page split"}>
       <div className="main-pane fill">
         <h1>Pipeline</h1>
-        <div className="table-area">
+        {query.isLoading && <p>Loading…</p>}
+        {query.isError && <p role="alert">{query.error.message}</p>}
+        <div data-testid="results-table" className="table-area">
           <JobTable rows={rows} onStatusClick={openDetails} />
         </div>
       </div>

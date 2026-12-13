@@ -14,6 +14,7 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
   const [notes, setNotes] = useState("");
   const [withWhom, setWithWhom] = useState("");
   const [type, setType] = useState("other");
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!job) return;
@@ -27,20 +28,30 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
   if (!job) return null;
 
   const addInterview = async () => {
-    await api.addInterview(job.job_id, {
-      datetime: new Date().toISOString(),
-      with_whom: withWhom,
-      interview_type: type,
-      notes,
-    });
-    setNotes("");
-    setWithWhom("");
-    onUpdated();
+    try {
+      await api.addInterview(job.job_id, {
+        datetime: new Date().toISOString(),
+        with_whom: withWhom,
+        interview_type: type,
+        notes,
+      });
+      setError(null);
+      setNotes("");
+      setWithWhom("");
+      onUpdated();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not add the event");
+    }
   };
 
   const updateStage = async (stage: string) => {
-    await api.updateJob(job.job_id, { progress_stage: stage });
-    onUpdated();
+    try {
+      await api.updateJob(job.job_id, { progress_stage: stage });
+      setError(null);
+      onUpdated();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update the stage");
+    }
   };
 
   return (
@@ -98,6 +109,11 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
           ))}
         </select>
       </label>
+      {error && (
+        <p role="alert" data-testid="details-error">
+          {error}
+        </p>
+      )}
       <h4>Interview timeline</h4>
       <ul>
         {(job.interviews || []).map((ev) => (

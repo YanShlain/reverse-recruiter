@@ -149,6 +149,16 @@ Design, walkthrough and progress: [docs/company-growth/](docs/company-growth/).
 - **Tests:** `uv run pytest` (`tests/unit/test_company_growth.py`, `test_growth_refetch.py`, `tests/integration/test_api_search.py`); in `frontend/`: `npm run build`, `npm test` (`e2e/growth-column.test.ts`).
 - **Architecture:** parsing lives in `backend/domain/company_growth.py`; `fast_growing` is a computed field, so a threshold change applies to stored jobs without rewriting `pipeline_jobs.json`. No new service, store or endpoint.
 
+### Progress stage as the Status column
+
+Design, walkthrough and progress: [docs/progress-status-column/](docs/progress-status-column/).
+
+- **What it does:** the Status column shows each job's latest progress stage (`applied`, `screening`, `interview`, `offer`, `hired`, `withdrawn`, `rejected`), or a grey bold "N/A" when it has none. Clicking it opens the details panel, where you set the stage. The Position text is now the LinkedIn link (new tab), and the URL column is gone. A `rejected` position never returns in search results but stays on the Pipeline page. The old lifecycle status, Apply, Review queue and Confirm are removed. The tab has a suitcase favicon.
+- **Run:** nothing new. The first start migrates `data/reverse_recruiter.db` in place (rows kept).
+- **Use:** in mock mode, press Search, click a row's "N/A" button, pick a stage in "Progress stage". Open "Pipeline" to see every job that has a stage in one table.
+- **Tests:** `uv run pytest`; in `frontend/`: `npm run build`, `npm test` (`e2e/status-column.test.ts`, `position-link.test.ts`, `favicon.test.ts`).
+- **Architecture:** the shown stage is the newest `applications` row per position (`SqliteStore.latest_stages()`), with the JSON `progress_stage` as fallback. `PATCH /pipeline/{job_id}` writes SQLite first, then JSON.
+
 ---
 
 ## REST API (`/api/v1`)
