@@ -1,15 +1,14 @@
-from datetime import datetime
+import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.api.dependencies import get_pipeline_service
 from backend.api.models import (
-    ConfirmRequest,
     InterviewCreateRequest,
     InterviewUpdateRequest,
     PipelineUpdateRequest,
 )
-from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
+from backend.domain.enums import InterviewType
 from backend.services.pipeline_service import PipelineService, PipelineServiceError
 
 router = APIRouter(prefix="/pipeline", tags=["pipeline"])
@@ -17,27 +16,10 @@ router = APIRouter(prefix="/pipeline", tags=["pipeline"])
 
 @router.get("")
 async def list_pipeline(
-    lifecycle: str | None = None,
-    include_rejected: bool = False,
     svc: PipelineService = Depends(get_pipeline_service),
 ) -> list[dict]:
-    jobs = await svc.list_pipeline(lifecycle, include_rejected)
+    jobs = await svc.list_pipeline()
     return [j.model_dump(mode="json") for j in jobs]
-
-
-@router.post("/confirm")
-async def confirm(
-    body: ConfirmRequest,
-    svc: PipelineService = Depends(get_pipeline_service),
-) -> list[dict]:
-    try:
-        jobs = await svc.confirm(body.job_ids, body.action)
-        return [j.model_dump(mode="json") for j in jobs]
-    except PipelineServiceError as e:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": e.code, "message": e.message},
-        ) from e
 
 
 @router.get("/{job_id}")
@@ -61,15 +43,19 @@ async def update_job(
     body: PipelineUpdateRequest,
     svc: PipelineService = Depends(get_pipeline_service),
 ) -> dict:
-    lifecycle = LifecycleState(body.lifecycle_status) if body.lifecycle_status else None
-    stage = ProgressStage(body.progress_stage) if body.progress_stage else None
     try:
-        job = await svc.update(job_id, lifecycle, stage, body.rejected)
+        job = await svc.update(job_id, body.progress_stage)
         return job.model_dump(mode="json")
     except PipelineServiceError as e:
         raise HTTPException(
             status_code=404,
             detail={"error": e.code, "message": e.message},
+        ) from e
+    except sqlite3.OperationalError as e:
+        # Locked past the busy timeout: nothing was written (applications is written first).
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "storage_unavailable", "message": "Storage is busy, try again"},
         ) from e
 
 

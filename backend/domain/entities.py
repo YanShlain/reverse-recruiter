@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, computed_field, model_validator
 from backend.config import settings
 from backend.domain.company_growth import is_fast_growing, parse_company_growth
 from backend.domain.company_size import parse_company_size
-from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
+from backend.domain.enums import InterviewType, ProgressStage
 
 
 class InterviewEvent(BaseModel):
@@ -56,7 +56,6 @@ class Job(_CompanySizeMixin):
     # LinkedIn's "You'd be a top applicant" tag as of the last search; None = never checked.
     top_applicant: bool | None = None
     match_score: float | None = None
-    lifecycle_status: LifecycleState | None = None
     progress_stage: ProgressStage | None = None
 
 
@@ -76,7 +75,6 @@ class PipelineJob(_CompanySizeMixin):
     # LinkedIn's "You'd be a top applicant" tag as of the last search; None = never checked.
     top_applicant: bool | None = None
     match_score: float | None = None
-    lifecycle_status: LifecycleState | None = None
     progress_stage: ProgressStage | None = None
     submitted_at: datetime | None = None
     interviews: list[InterviewEvent] = Field(default_factory=list)

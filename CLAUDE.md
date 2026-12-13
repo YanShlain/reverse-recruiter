@@ -8,7 +8,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 
 | You want to change… | Look in |
 |---|---|
-| A REST endpoint | `backend/api/routers/<area>.py` (`health`, `session`, `search`, `exclusions`, `apply`, `pipeline`); request/response models in `backend/api/models.py` |
+| A REST endpoint | `backend/api/routers/<area>.py` (`health`, `session`, `search`, `exclusions`, `pipeline`); request/response models in `backend/api/models.py` |
 | Wiring (which store/gateway/scorer is used) | `backend/api/dependencies.py` (composition root), app setup and the `/api/v1` prefix in `backend/main.py` |
 | Search flow, caching, scoring order | `backend/services/search_service.py` (`run_search`, `start`, `iter_chunks`, `_reusable`; upserts `positions`, drops excluded companies/ids) |
 | Lifecycle / progress / interview rules | `backend/services/pipeline_service.py`; states in `backend/domain/enums.py` |
@@ -18,14 +18,14 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Company growth / "Fast growing" parsing | `backend/domain/company_growth.py` (entity fields in `domain/entities.py`) |
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`; `backend/infrastructure/sqlite/store.py`: `DATA_DIR/reverse_recruiter.db` (`positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`) (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
-| UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, apply, X exclusions), `PipelinePage.tsx` (pipeline, confirm) |
+| UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, X exclusions, Status button opens the details panel), `PipelinePage.tsx` (one table of staged jobs) |
 | UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (status, progress, interviews); routes `/` and `/pipeline` in `App.tsx` |
 | Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
-| Opening job tabs | `frontend/src/utils/applyBatch.ts` |
+| Opening a job on LinkedIn | the Position cell is a link (`target="_blank"`) in `frontend/src/components/JobTable.tsx`; there is no Apply flow |
 | Tests | `tests/unit/` (parsers, scorer, services, MCP client, middleware), `tests/integration/test_api_*.py` (one file per router); fixtures in `tests/conftest.py` |
 | Requirements / architecture / endpoint docs | `docs/original_requirements.md`, `plan.md`, `README.md` |
 
-Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ensure`, `POST /search/`, `GET /search/last`, `POST /exclusions/companies`, `POST /exclusions/positions`, `POST /apply`, `GET /pipeline`, `POST /pipeline/confirm`, `GET|PATCH /pipeline/{job_id}`, `POST /pipeline/{job_id}/interviews`, `PATCH|DELETE /pipeline/{job_id}/interviews/{event_id}`.
+Endpoints (all under `/api/v1`): `GET /health`, `GET /ready`, `POST /session/ensure`, `POST /search/`, `GET /search/last`, `POST /exclusions/companies`, `POST /exclusions/positions`, `GET /pipeline`, `GET|PATCH /pipeline/{job_id}`, `POST /pipeline/{job_id}/interviews`, `PATCH|DELETE /pipeline/{job_id}/interviews/{event_id}`.
 
 Search filters accepted by `POST /search/` (`SearchRequest` extends `SearchFilters` in `domain/search_filters.py`): `keywords`, `location`, `max_days_old` (default 7, null = any), `min_match_score` (default 60, null = any), `work_type` (list of `on-site`/`hybrid`, default both, `[]` = any), `max_pages` (1-5, default 3), plus pass-through `job_type`, `experience_level`, `easy_apply`, `sort_by`. Age, score and work type are post-filters in `SearchService.run_search` (every scored job is still stored in the pipeline); results sort newest first, then score. `max_days_old` is also mapped to the MCP `date_posted` bucket. The validated body is stored as the last search (`GET /search/last`, `null` if the stored value no longer validates). `scripts/mcp_list_search_tool.py` prints the MCP tool's input schema from a live server.
 
@@ -79,7 +79,7 @@ uv run pytest tests/unit/test_rules_scorer.py::test_name  # one test
 uv run pytest -k "exclusion"                              # by keyword
 ```
 
-`tests/conftest.py` forces `MOCK_MCP=true`, points `settings.data_dir` at a per-test `tmp_path`, and calls `reset_dependencies()` around every test. Use the `client` fixture (FastAPI `TestClient`) plus `search_job_ids` / `in_progress_job_id` for API tests.
+`tests/conftest.py` forces `MOCK_MCP=true`, points `settings.data_dir` at a per-test `tmp_path`, and calls `reset_dependencies()` around every test. Use the `client` fixture (FastAPI `TestClient`) plus `search_job_ids` / `staged_job_id` for API tests.
 
 Frontend (`frontend/`, React 18 + Vite + TypeScript + TanStack Query):
 
@@ -118,8 +118,8 @@ Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP
 
 Backend is layered (`backend/`):
 
-- `domain/`: Pydantic entities (`Job`, `PipelineJob`, `ProfileSnapshot`), enums (`LifecycleState`, progress stages, interview types), and `Protocol` interfaces: `ILinkedInGateway`, `IMatchScorer` (`gateways.py`), and `IJobStore`, `ISearchStore`, `IApplicationStore` (`repositories.py`).
-- `services/`: the use cases. `SearchService` (ensure session → profile → `search_jobs` → per-job details → score → upsert into pipeline → sort → `merge_search_snapshot`), `PipelineService` (owns all lifecycle state transitions and interviews; writes `applications` rows when a progress stage is set).
+- `domain/`: Pydantic entities (`Job`, `PipelineJob`, `ProfileSnapshot`), enums (progress stages incl. `rejected`, interview types), and `Protocol` interfaces: `ILinkedInGateway`, `IMatchScorer` (`gateways.py`), and `IJobStore`, `ISearchStore`, `IApplicationStore` (`repositories.py`).
+- `services/`: the use cases. `SearchService` (ensure session → profile → `search_jobs` → per-job details → score → upsert into pipeline → sort → `merge_search_snapshot`), `PipelineService` (owns stage changes and interviews; writes `applications` rows when a progress stage is set).
 - `infrastructure/`: adapters.
   - `linkedin_mcp/client.py`: a hand-rolled streamable-HTTP MCP client (initialize handshake, SSE parsing, reconnect on a 404 session, `isError` raised as `McpClientError`).
   - `linkedin_mcp/gateway.py`: `McpLinkedInGateway` parses the server's **page-text** output (profile sections, job-posting sections) into entities, and detects bot checks and session errors. `MockLinkedInGateway` returns canned data.
@@ -129,6 +129,6 @@ Backend is layered (`backend/`):
 
 Error flow: `McpClientError.code` (`session_expired`, `linkedin_blocked`, …) is mapped by services to `SearchServiceError` / `PipelineServiceError`, then by routers to HTTP responses of the form `{"detail": {"error": code, "message": ...}}` (`mcp_unavailable` → 503, `session_expired` → 401, `not_found` → 404).
 
-Pipeline lifecycle: search rows become `in_progress` via `POST /apply` (the frontend then opens tabs, see `frontend/src/utils/applyBatch.ts`), then the user confirms `applied` (CV sent) or `skipped`; any status can also be set by hand from the details panel's Status dropdown (`PATCH /pipeline/{job_id}` with `lifecycle_status`). `applied`, `skipped` and `rejected` are finished: Apply returns them dimmed. `submitted` was merged into `applied`: `LifecycleState._missing_` reads the old value as `APPLIED`, `JsonJobStore` rewrites old records on first read, and the API still accepts `submitted` as an alias. The timestamp field is still named `submitted_at`. `rejected` and the progress stages (`applied` → `screening` → `interview` → `offer`/`hired`/`withdrawn`) are set through `PATCH /pipeline/{job_id}`. Re-running a search merges into existing records rather than resetting their state.
+Pipeline: there is no lifecycle state, Apply or Confirm. A job is in the pipeline when it has a progress stage (`applied` → `screening` → `interview` → `offer`/`hired`/`withdrawn`, or `rejected`), set only through `PATCH /pipeline/{job_id}` with `progress_stage` (the details panel's Progress select, or the Status button). The shown stage is the latest `applications` row (`SqliteStore.latest_stages()`), falling back to the JSON `progress_stage`; `PipelineService.update` writes `applications` first, then the JSON. `rejected` positions are dropped from every search response (`SearchService.iter_chunks`). Re-running a search merges into existing records rather than resetting their state.
 
 `scripts/` holds ad-hoc tools for poking a live MCP server (`smoke_test.py`, `test_mcp_profile.py`). These are not part of the pytest suite.

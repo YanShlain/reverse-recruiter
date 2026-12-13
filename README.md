@@ -249,46 +249,24 @@ curl -s -X POST http://localhost:8000/api/v1/exclusions/positions \
   -d "{\"position_id\":\"1001\",\"company\":\"Acme Corp\",\"position\":\"Engineer\"}"
 ```
 
-### Apply
-
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/apply` | Mark jobs `in_progress`; returns `{ "jobs": [{ "job_id", "url", ... }] }` for opening tabs |
-
-```bash
-curl -s -X POST http://localhost:8000/api/v1/apply \
-  -H "Content-Type: application/json" \
-  -d "{\"job_ids\":[\"1001\",\"1002\"]}"
-```
-
 ### Pipeline
 
+There is no Apply or Confirm endpoint: a job is in the pipeline once it has a progress stage, and the Status column shows its latest stage.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/pipeline` | List pipeline jobs |
-| POST | `/pipeline/confirm` | Confirm apply outcome: `applied` (CV sent) or `skipped` |
+| GET | `/pipeline` | List jobs that have a stage (latest stage wins), sorted by position |
 | GET | `/pipeline/{job_id}` | Job details |
-| PATCH | `/pipeline/{job_id}` | Update lifecycle / stage / rejected |
+| PATCH | `/pipeline/{job_id}` | Set the progress stage (`{"progress_stage": ...}`); 503 `storage_unavailable` when SQLite is busy |
 | POST | `/pipeline/{job_id}/interviews` | Add interview event |
 | PATCH | `/pipeline/{job_id}/interviews/{event_id}` | Update interview |
 | DELETE | `/pipeline/{job_id}/interviews/{event_id}` | Remove interview |
 
-**List** (optional query: `lifecycle`, `include_rejected`):
+**List:**
 
 ```bash
 curl -s "http://localhost:8000/api/v1/pipeline"
-curl -s "http://localhost:8000/api/v1/pipeline?lifecycle=applied&include_rejected=false"
 ```
-
-**Confirm** after applying in the browser:
-
-```bash
-curl -s -X POST http://localhost:8000/api/v1/pipeline/confirm \
-  -H "Content-Type: application/json" \
-  -d "{\"job_ids\":[\"1001\"],\"action\":\"applied\"}"
-```
-
-`action` must be `applied` or `skipped` (`submitted`, the old name of `applied`, is still accepted).
 
 **Get / update job:**
 
@@ -300,7 +278,7 @@ curl -s -X PATCH http://localhost:8000/api/v1/pipeline/JOB_ID \
   -d "{\"progress_stage\":\"screening\"}"
 ```
 
-Lifecycle values: `in_progress`, `applied` (CV sent; replaces the old `submitted`, which the API still reads as `applied`), `skipped`, `rejected`. Progress stages: `applied`, `screening`, `interview`, `offer`, `hired`, `withdrawn`.
+Progress stages: `applied`, `screening`, `interview`, `offer`, `hired`, `withdrawn`, `rejected`. Any other value is a 422. A `rejected` position never appears in search results again (set another stage to bring it back). The first start after upgrading migrates `data/reverse_recruiter.db` in place (rows kept); copy `data/` first if you want a backup.
 
 **Interviews:**
 
@@ -325,10 +303,10 @@ curl -s http://localhost:8000/api/v1/health
 curl -s -X POST http://localhost:8000/api/v1/search/ \
   -H "Content-Type: application/json" \
   -d "{\"keywords\":\"engineer\"}"
-# Use job_id values from the JSON array, then:
-curl -s -X POST http://localhost:8000/api/v1/apply \
+# Use a job_id from the JSON array, then:
+curl -s -X PATCH http://localhost:8000/api/v1/pipeline/1001 \
   -H "Content-Type: application/json" \
-  -d "{\"job_ids\":[\"1001\",\"1002\"]}"
+  -d "{\"progress_stage\":\"applied\"}"
 curl -s http://localhost:8000/api/v1/pipeline
 ```
 

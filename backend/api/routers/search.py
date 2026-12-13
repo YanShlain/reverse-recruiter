@@ -21,7 +21,6 @@ _STATUS = {"session_expired": 401, "invalid_filters": 422}
 
 
 def _to_row(job: Job) -> JobRow:
-    dimmed = job.lifecycle_status is not None
     return JobRow(
         job_id=job.job_id,
         company=job.company,
@@ -37,11 +36,9 @@ def _to_row(job: Job) -> JobRow:
         work_type=job.work_type,
         salary=job.salary or "—",
         url=job.url,
-        lifecycle_status=job.lifecycle_status.value if job.lifecycle_status else None,
         progress_stage=job.progress_stage.value if job.progress_stage else None,
         already_applied=job.already_applied,
         top_applicant=job.top_applicant,
-        dimmed=dimmed,
     )
 
 
