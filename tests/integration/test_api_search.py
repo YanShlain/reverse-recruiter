@@ -1,8 +1,10 @@
 """Company growth through the REST API (mock mode): search rows, NDJSON, pipeline, refetch.
 
 Design: docs/company-growth/design.md (scenarios 4-6, 13, 15; FM-3, FM-6, FM-7, FM-8, FM-14;
-Performance SLA: network calls). Mock data contract: 1001 88% (fast), 1002 10%, 1003 none
-(upsell), 1004 -12%, 1005 30% (fast, boundary). Default filters show 1001 and 1003.
+Performance SLA: network calls). Apply and lifecycle set-up replaced by a progress stage
+(docs/progress-status-column/design.md, FR-3, FR-11, FR-12). Mock data contract: 1001 88%
+(fast), 1002 10%, 1003 none (upsell), 1004 -12%, 1005 30% (fast, boundary). Default filters
+show 1001 and 1003.
 """
 
 import json
@@ -95,20 +97,21 @@ def test_example_ndjson_rows_carry_growth(client: TestClient) -> None:
     assert events[-1]["type"] == "done"
 
 
-def test_example_pipeline_and_apply_carry_growth(client: TestClient) -> None:
+def test_example_pipeline_and_stage_change_carry_growth(client: TestClient) -> None:
     # Given a mock search ran
     _rows(client.post(SEARCH, json={"keywords": "engineer"}))
-    # When the job is read from the pipeline, before and after apply
+    # When the job is read from the pipeline, before and after a stage change
     before = client.get("/api/v1/pipeline/1001")
-    applied = client.post("/api/v1/apply", json={"job_ids": ["1001"]})
+    staged = client.patch("/api/v1/pipeline/1001", json={"progress_stage": "applied"})
     after = client.get("/api/v1/pipeline/1001")
-    # Then both reads carry growth 88% and the fast-growing flag
+    # Then every read carries growth 88% and the fast-growing flag
     assert before.status_code == 200
-    assert applied.status_code == 200
+    assert staged.status_code == 200
     assert after.status_code == 200
     assert _growth(before.json()) == (88.0, True)
+    assert _growth(staged.json()) == (88.0, True)
     assert _growth(after.json()) == (88.0, True)
-    assert after.json()["lifecycle_status"] == "in_progress"
+    assert after.json()["progress_stage"] == "applied"
 
 
 # ---------- Boundaries ----------
@@ -136,7 +139,9 @@ def test_edge_all_five_mock_rows_match_the_contract(client: TestClient) -> None:
 
 def test_api_pipeline_list_has_growth_keys(client: TestClient) -> None:
     _rows(client.post(SEARCH, json={"keywords": "engineer"}))
-    assert client.post("/api/v1/apply", json={"job_ids": ["1001", "1003"]}).status_code == 200
+    for job_id in ("1001", "1003"):
+        staged = client.patch(f"/api/v1/pipeline/{job_id}", json={"progress_stage": "applied"})
+        assert staged.status_code == 200
     resp = client.get("/api/v1/pipeline")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
@@ -203,12 +208,14 @@ def test_risk_fm7_old_and_stale_records_load(client: TestClient) -> None:
                     "position": "P",
                     "description": BLOCK_88,
                     "lifecycle_status": "in_progress",
+                    "progress_stage": "screening",
                     "fast_growing": False,
                 },
                 "x2": {
                     "job_id": "x2",
                     "description": BLOCK_10,
                     "lifecycle_status": "in_progress",
+                    "progress_stage": "screening",
                     "fast_growing": True,
                 },
             }
@@ -237,7 +244,7 @@ def test_risk_fm8_refetch_persists_growth_and_stops(
                     "job_id": "1001",
                     "position": "Engineer",
                     "description": "Looking for an engineer.",
-                    "lifecycle_status": "in_progress",
+                    "progress_stage": "screening",
                 }
             }
         ),
@@ -250,7 +257,7 @@ def test_risk_fm8_refetch_persists_growth_and_stops(
     stored = client.get("/api/v1/pipeline/1001")
     assert stored.status_code == 200
     assert _growth(stored.json()) == (88.0, True)
-    assert stored.json()["lifecycle_status"] == "in_progress"
+    assert stored.json()["progress_stage"] == "screening"
 
     fetched.clear()
     _rows(client.post(SEARCH, json={"keywords": "engineer"}))

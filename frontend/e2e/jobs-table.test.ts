@@ -8,6 +8,9 @@ import { expect, test } from "./fixtures";
 // Mock data: 1001 Acme Corp (+88%), 1002 TechStart (+10%), 1003 BigCo (no growth),
 // 1004 StartupXYZ (-12%), 1005 CloudNine (+30%). X tests only use stubbed rows whose companies
 // and ids never occur in mock data (Trap 36), so real exclusions never change other specs.
+//
+// docs/progress-status-column/design.md removed the URL column, the row checkboxes and Apply
+// (scenarios 8, 14; FR-7, FR-11, FR-12, Assumption 7); Status is the progress stage.
 
 const HEADERS = [
   "Company",
@@ -20,7 +23,6 @@ const HEADERS = [
   "Location",
   "Work type",
   "Status",
-  "URL",
 ];
 const LIST_FILTERS: [string, string][] = [
   ["company", "Company"],
@@ -29,8 +31,7 @@ const LIST_FILTERS: [string, string][] = [
   ["applicant_count", "Applicants"],
   ["location", "Location"],
   ["work_type", "Work type"],
-  ["lifecycle_status", "Status"],
-  ["url", "URL"],
+  ["progress_stage", "Status"],
 ];
 const CONDITION_FILTERS: [string, string][] = [
   ["employees_on_linkedin", "Employees"],
@@ -59,11 +60,9 @@ const stubRow = (job_id: string, extra: Record<string, unknown> = {}): Row => ({
   work_type: "Hybrid",
   salary: "—",
   url: `https://www.linkedin.com/jobs/view/${job_id}/`,
-  lifecycle_status: null,
   progress_stage: null,
   already_applied: null,
   top_applicant: null,
-  dimmed: false,
   ...extra,
 });
 
@@ -173,7 +172,6 @@ test.beforeEach(async ({ page }) => {
 
 test("scenario 9 / Flow 1: no Save search button and no Saved: list", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Search", exact: true })).toBeVisible();
-  await expect(applyButton(page)).toHaveText("Apply (0)");
   await expect(page.getByRole("button", { name: "Save search" })).toHaveCount(0);
   await expect(page.getByTestId("save-search-button")).toHaveCount(0);
   await expect(page.getByText("Saved:")).toHaveCount(0);
@@ -195,6 +193,34 @@ test("scenario 10 / FR-1: headers are exactly the remaining columns, each with a
       `Filter ${label}`
     );
   }
+});
+
+test("progress-status-column scenario 8: no URL column and no checkbox in the table", async ({
+  page,
+}) => {
+  await searchDefault(page);
+  expect(await headerTexts(page)).not.toContain("URL");
+  await expect(page.getByTestId("col-url")).toHaveCount(0);
+  await expect(page.getByTestId("col-lifecycle_status")).toHaveCount(0);
+  await expect(page.getByTestId("col-progress_stage")).toBeVisible();
+  await expect(table(page).locator("input[type=checkbox]")).toHaveCount(0);
+  await expect(table(page).getByRole("checkbox")).toHaveCount(0);
+});
+
+test("progress-status-column scenario 14: no Apply (N) button; the top menu has Search and Pipeline only", async ({
+  page,
+}) => {
+  await expect(applyButton(page)).toHaveCount(0);
+  await searchDefault(page);
+  await expect(applyButton(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Apply\b/ })).toHaveCount(0);
+  const nav = page.locator("header nav");
+  await expect(nav.getByRole("link")).toHaveText(["Search", "Pipeline"]);
+  await expect(nav.getByRole("link", { name: "Pipeline", exact: true })).toHaveAttribute(
+    "href",
+    "/pipeline"
+  );
+  await expect(page.getByRole("link", { name: "Review queue" })).toHaveCount(0);
 });
 
 test("Flow 3: Employees, Growth and Score filter by condition; the other columns by values", async ({
@@ -326,7 +352,7 @@ test("scenario 13: Work type values and Score >= combine with AND", async ({ pag
   await expect(rows(page)).toHaveCount(3);
 });
 
-test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows and the selection", async ({
+test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows", async ({
   page,
 }) => {
   await searchStubbed(page, [
@@ -334,10 +360,6 @@ test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows and th
     stubRow("e2e-x2", { company: "E2E EXCL CO", position: "E2E Excl Role Two" }),
     stubRow("e2e-k1", { company: "E2E Keep Co", position: "E2E Keep Role" }),
   ]);
-  const first = rowWith(page, "E2E Excl Role One");
-  await first.locator("td").first().locator("input[type=checkbox]").check();
-  await expect(applyButton(page)).toHaveText("Apply (1)");
-
   const x = page.getByRole("button", { name: "Exclude company E2E Excl Co", exact: true });
   await expect(x).toHaveText("X");
   await expect(x).toHaveAttribute("data-testid", "exclude-company");
@@ -351,7 +373,6 @@ test("scenario 14 / scenario 33 / FM-20a: X on a company removes its rows and th
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("E2E Keep Role");
   await expect(page.getByTestId("results-count")).toHaveText("Total results: 1");
-  await expect(applyButton(page)).toHaveText("Apply (0)");
 });
 
 test("scenario 15: X on a position removes only that row", async ({ page }) => {
@@ -484,14 +505,6 @@ test("scenario 31 / FM-22: literal text filters, null numbers and non-numbers ne
   expect(errors).toEqual([]);
 });
 
-test("scenario 34 / FM-20b: header select-all selects only the visible rows", async ({ page }) => {
-  await searchAllFive(page);
-  await onlyValues(page, "company", "acme");
-  await expect(rows(page)).toHaveCount(1);
-  await table(page).locator("thead tr").first().locator("input[type=checkbox]").check();
-  await expect(applyButton(page)).toHaveText("Apply (1)");
-});
-
 test("FM-8 (UI): hostile company text renders as literal text", async ({ page }) => {
   const dialogs: string[] = [];
   page.on("dialog", async (d) => {
@@ -543,7 +556,7 @@ test("Flow 6: the Pipeline page has the filter buttons, no removed columns and n
           status: 200,
           contentType: "application/json",
           body: JSON.stringify([
-            stubRow("pl-1", { position: "Pipeline Stub Role", lifecycle_status: "in_progress" }),
+            stubRow("pl-1", { position: "Pipeline Stub Role", progress_stage: "screening" }),
           ]),
         })
       : route.fallback()
@@ -584,7 +597,8 @@ const SORT_ROWS = [
   stubRow("s3", { position: "Sort C", headcount_growth_pct: 10, match_score: 95 }),
   stubRow("s4", { position: "Sort D", headcount_growth_pct: null, match_score: 99 }),
 ];
-const positions = (page: Page) => rows(page).locator(".link-btn").allTextContents();
+const positions = (page: Page) =>
+  rows(page).locator("[data-testid=position-link]").allTextContents();
 
 test("multi-sort: Shift+click adds Score after Growth (highest growth, then highest score)", async ({
   page,

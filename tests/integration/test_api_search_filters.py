@@ -212,14 +212,15 @@ def test_risk_fm13_concurrent_searches_keep_store_consistent(client):
 
 
 def test_risk_fm14_hidden_job_state_survives_a_filtered_search(client):
-    """FM-14: a stored job that a later search hides keeps its lifecycle state."""
+    """FM-14: a stored job that a later search hides keeps its progress stage."""
     _search(client, **UNRESTRICTED)
-    assert client.post("/api/v1/apply", json={"job_ids": ["1002"]}).status_code == 200
+    staged = client.patch("/api/v1/pipeline/1002", json={"progress_stage": "screening"})
+    assert staged.status_code == 200
     assert "1002" not in _ids(_search(client))  # hidden by the default score filter
     again = _search(client, **UNRESTRICTED).json()
     row = next(r for r in again if r["job_id"] == "1002")
-    assert row["lifecycle_status"] == "in_progress"
-    assert client.get("/api/v1/pipeline/1002").json()["lifecycle_status"] == "in_progress"
+    assert row["progress_stage"] == "screening"
+    assert client.get("/api/v1/pipeline/1002").json()["progress_stage"] == "screening"
 
 
 def test_perf_mock_search_under_budget(client):
@@ -233,5 +234,8 @@ def test_perf_mock_search_under_budget(client):
 def test_api_search_response_shape_unchanged(client):
     row = _search(client).json()[0]
     keys = ("job_id", "company", "position", "published", "match_score", "work_type", "url")
-    for key in (*keys, "dimmed"):
+    for key in (*keys, "progress_stage"):
         assert key in row
+    # Removed with the lifecycle (docs/progress-status-column/design.md, FR-3)
+    assert "lifecycle_status" not in row
+    assert "dimmed" not in row

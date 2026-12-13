@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 // Company growth (docs/company-growth/design.md, User Flows 1-4, FM-11, FM-13).
+// docs/progress-status-column/design.md: the position text is a link, the Status button opens the
+// details panel, and the URL and lifecycle Status columns are gone (FR-6, FR-7, FR-8, FM-14).
 // Mock data: 1001 +88% (Fast growing), 1002 +10%, 1003 none, 1004 -12%, 1005 +30% (Fast growing).
 
 const GROWTH_TITLE =
@@ -36,15 +38,17 @@ const columnKeys = (page: Page) =>
         .map((id) => id.slice(4))
     );
 
-/** Job ids of the rows in display order, read from the position buttons ("... Role 1001"). */
+/** Job ids of the rows in display order, read from the position links ("... Role 1001"). */
 const rowIds = (page: Page) =>
   rows(page)
-    .locator(".link-btn")
+    .locator("[data-testid=position-link]")
     .allTextContents()
     .then((texts) => texts.map((t) => (/(\d{4})\s*$/.exec(t.trim()) || ["", t])[1]));
 
 const rowFor = (page: Page, jobId: string) =>
-  rows(page).filter({ has: page.locator(".link-btn", { hasText: `Role ${jobId}` }) });
+  rows(page).filter({
+    has: page.locator("[data-testid=position-link]", { hasText: `Role ${jobId}` }),
+  });
 
 async function growthCell(page: Page, jobId: string) {
   const index = await growthHeader(page).evaluate((th) =>
@@ -125,18 +129,18 @@ test("Flow 2 / FM-11: sorting by Growth keeps the empty value last in both direc
 test("Flow 3 / scenario 8: details panel shows the 2-year growth and the tag", async ({ page }) => {
   await searchDefault(page);
 
-  await rowFor(page, "1001").locator(".link-btn").click();
+  await rowFor(page, "1001").getByTestId("status-button").click();
   const panel = page.getByTestId("details-panel");
   await expect(panel.getByTestId("details-growth")).toContainText("2-year growth: +88%");
   await expect(panel.getByTestId("fast-growing-tag")).toHaveText("Fast growing");
 
   await page.getByTestId("details-close").click();
-  await rowFor(page, "1003").locator(".link-btn").click();
+  await rowFor(page, "1003").getByTestId("status-button").click();
   await expect(panel.getByTestId("details-growth")).toHaveText("2-year growth: —");
   await expect(panel.getByTestId("fast-growing-tag")).toHaveCount(0);
 });
 
-test("FM-13 / FM-19: a saved column order from before these jobs still shows Growth, without the removed columns", async ({
+test("FM-13 / FM-19 / FM-14: a saved column order from before these jobs still shows Growth and Status, without the removed columns", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -151,12 +155,15 @@ test("FM-13 / FM-19: a saved column order from before these jobs still shows Gro
   await expect(growthHeader(page)).toBeVisible();
   const keys = await columnKeys(page);
   expect(keys[0]).toBe("match_score");
-  // Company size and Salary were removed (jobs-table-sqlite FR-1): dropped from the saved order.
-  expect(keys.filter((k) => k !== "headcount_growth_pct")).toEqual(
-    OLD_SAVED_ORDER.filter((k) => k !== "company_size" && k !== "salary")
+  // Company size and Salary were removed (jobs-table-sqlite FR-1), URL and the lifecycle Status
+  // (progress-status-column FR-7, FM-14): dropped from the saved order; Status = progress_stage.
+  const removed = ["company_size", "salary", "url", "lifecycle_status"];
+  expect(keys.filter((k) => k !== "headcount_growth_pct" && k !== "progress_stage")).toEqual(
+    OLD_SAVED_ORDER.filter((k) => !removed.includes(k))
   );
-  await expect(page.getByTestId("col-company_size")).toHaveCount(0);
-  await expect(page.getByTestId("col-salary")).toHaveCount(0);
+  expect(keys).toContain("progress_stage");
+  await expect(page.getByTestId("col-progress_stage")).toBeVisible();
+  for (const key of removed) await expect(page.getByTestId(`col-${key}`)).toHaveCount(0);
 
   await page.evaluate(() => localStorage.setItem("rr.jobTable.columnOrder", "not json"));
   await page.reload();

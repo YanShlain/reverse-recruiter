@@ -51,6 +51,10 @@ Adds `headcount_growth_pct` and `fast_growing` to `Job`/`PipelineJob`/`JobRow`. 
 
 Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/jobs-table-sqlite/` (`walkthrough.md`; supersedes the rejected `docs/jobs-table-storage/`). Adds a SQLite file `DATA_DIR/reverse_recruiter.db` (`backend/infrastructure/sqlite/store.py`: `positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`), the endpoints `POST /exclusions/companies`, `POST /exclusions/positions` and `GET /search/last`, and removes saved searches. The results table drops Company size and Salary and gains column filters, Score/Growth highlights and X buttons. Tests are acceptance criteria; do not weaken them.
 
+## Job: progress-status-column (in progress)
+
+Design, workplan, failure modes and gate commands: `docs/progress-status-column/`. Removes `LifecycleState` (and `POST /apply`, `POST /pipeline/confirm`, the Review queue, Skip, dimming) end to end; adds `ProgressStage.REJECTED` (the `applications` CHECK is rebuilt in place, rows kept). The Status column shows the latest `applications` stage (JSON `progress_stage` as fallback) as a button opening the details panel ("N/A" when none); Position becomes the LinkedIn link; the URL column goes; rejected positions never return in search results. Favicon `frontend/public/favicon.svg`. Tests are acceptance criteria; do not weaken them.
+
 ## Branching
 
 `dev` is the working branch; PRs target `dev`, not `main` (`main` only holds an unrelated initial commit).

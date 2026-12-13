@@ -23,8 +23,8 @@ test("Employees column shows the LinkedIn count; Company size and Salary are gon
   await expect(page.getByTestId("col-company_size")).toHaveCount(0);
   await expect(page.getByTestId("col-salary")).toHaveCount(0);
   const row = table(page).locator("tbody tr").nth(0);
-  // + 1 for the checkbox column
-  await expect(row.locator("td").nth(cols.indexOf("Employees") + 1)).toHaveText("73");
+  // No checkbox column any more (progress-status-column Assumption 7): cells match the headers.
+  await expect(row.locator("td").nth(cols.indexOf("Employees"))).toHaveText("73");
 });
 
 test("Employees sorts numerically", async ({ page }) => {
@@ -42,8 +42,8 @@ test("dragging a header reorders the columns, remembers it, and Reset restores i
   await page.getByTestId("col-match_score").dragTo(page.getByTestId("col-company"));
   const after = await headers(page);
   expect(after[0]).toBe("Score");
-  // Cells follow their header.
-  const firstCell = table(page).locator("tbody tr").nth(0).locator("td").nth(1);
+  // Cells follow their header (no checkbox column before them).
+  const firstCell = table(page).locator("tbody tr").nth(0).locator("td").nth(0);
   await expect(firstCell).toHaveText(/^\d+\.\d$/);
 
   await page.reload();
@@ -56,15 +56,16 @@ test("dragging a header reorders the columns, remembers it, and Reset restores i
   await expect(page.getByTestId("reset-columns")).toHaveCount(0);
 });
 
-test("details panel opens on a position and closes with × or Esc", async ({ page }) => {
+test("details panel opens on a Status button and closes with × or Esc", async ({ page }) => {
   await expect(page.getByTestId("details-panel")).toHaveCount(0);
-  const position = table(page).locator("tbody tr").nth(0).locator(".link-btn");
-  await position.click();
+  // progress-status-column FR-8: the Status button opens the panel, the position is a link.
+  const status = table(page).locator("tbody tr").nth(0).getByTestId("status-button");
+  await status.click();
   await expect(page.getByTestId("details-panel")).toBeVisible();
   await page.getByTestId("details-close").click();
   await expect(page.getByTestId("details-panel")).toHaveCount(0);
 
-  await position.click();
+  await status.click();
   await expect(page.getByTestId("details-panel")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("details-panel")).toHaveCount(0);

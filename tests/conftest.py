@@ -40,8 +40,8 @@ def search_job_ids(client):
 
 
 @pytest.fixture
-def in_progress_job_id(client, search_job_ids):
+def staged_job_id(client, search_job_ids):
     job_id = search_job_ids[0]
-    resp = client.post("/api/v1/apply", json={"job_ids": [job_id]})
+    resp = client.patch(f"/api/v1/pipeline/{job_id}", json={"progress_stage": "applied"})
     assert resp.status_code == 200
     return job_id

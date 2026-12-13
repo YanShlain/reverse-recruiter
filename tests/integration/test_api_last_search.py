@@ -119,7 +119,8 @@ def test_risk_fm13_restart_keeps_everything(client: TestClient) -> None:
     }
     restart_search = {**ALL_FIVE, "keywords": "restart check"}
     assert client.post(SEARCH, json=restart_search).status_code == 200
-    assert client.post("/api/v1/apply", json={"job_ids": ["1003"]}).status_code == 200
+    staged = client.patch("/api/v1/pipeline/1003", json={"progress_stage": "applied"})
+    assert staged.status_code == 200
 
     reset_dependencies()
     with TestClient(app) as fresh:
