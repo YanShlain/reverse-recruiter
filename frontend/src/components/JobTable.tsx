@@ -3,9 +3,7 @@ import type { JobRow } from "../api/client";
 
 interface Props {
   rows: JobRow[];
-  selected: Set<string>;
-  onSelect: (ids: Set<string>) => void;
-  onPositionClick: (job: JobRow) => void;
+  onStatusClick: (job: JobRow) => void;
   /** When given, the X buttons are rendered; the promise settles when the request is done. */
   onExcludeCompany?: (row: JobRow) => Promise<void>;
   onExcludePosition?: (row: JobRow) => Promise<void>;
@@ -15,7 +13,7 @@ type SortDir = "asc" | "desc";
 type SortValue = number | string | null;
 
 interface Actions {
-  onPositionClick: (job: JobRow) => void;
+  onStatusClick: (job: JobRow) => void;
   excludeCompany?: (row: JobRow) => void;
   excludePosition?: (row: JobRow) => void;
   isPending: (id: string) => boolean;
@@ -102,9 +100,13 @@ const COLUMNS: Column[] = [
     label: "Position",
     render: (r, a) => (
       <>
-        <button className="link-btn" onClick={() => a.onPositionClick(r)}>
-          {r.position}
-        </button>
+        {/^https?:\/\//i.test(r.url) ? (
+          <a className="position-link" data-testid="position-link" href={r.url} target="_blank" rel="noreferrer">
+            {r.position}
+          </a>
+        ) : (
+          <span data-testid="position-text">{r.position}</span>
+        )}
         {r.already_applied && <span className="badge">Applied on LI</span>}
         {r.top_applicant && (
           <>
@@ -217,23 +219,22 @@ const COLUMNS: Column[] = [
     filterText: (r) => r.work_type,
   },
   {
-    key: "lifecycle_status",
+    key: "progress_stage",
     label: "Status",
-    render: (r) => r.lifecycle_status && <span className="badge">{r.lifecycle_status}</span>,
-    sortValue: (r) => text(r.lifecycle_status),
-    filter: "list",
-    filterText: (r) => r.lifecycle_status ?? "",
-  },
-  {
-    key: "url",
-    label: "URL",
-    render: (r) => (
-      <a href={r.url} target="_blank" rel="noreferrer">
-        Open
-      </a>
+    render: (r, a) => (
+      <button
+        type="button"
+        className={r.progress_stage ? "status-btn" : "status-btn status-na"}
+        data-testid="status-button"
+        title="Open details"
+        onClick={() => a.onStatusClick(r)}
+      >
+        {r.progress_stage || "N/A"}
+      </button>
     ),
+    sortValue: (r) => text(r.progress_stage),
     filter: "list",
-    filterText: (r) => r.url,
+    filterText: (r) => r.progress_stage || "N/A",
   },
 ];
 
@@ -527,9 +528,7 @@ function FilterMenu({
 
 export function JobTable({
   rows,
-  selected,
-  onSelect,
-  onPositionClick,
+  onStatusClick,
   onExcludeCompany,
   onExcludePosition,
 }: Props) {
@@ -621,7 +620,7 @@ export function JobTable({
     );
   };
   const actions: Actions = {
-    onPositionClick,
+    onStatusClick,
     excludeCompany:
       onExcludeCompany && ((r) => runExclude(`c:${companyKey(r.company)}`, () => onExcludeCompany(r))),
     excludePosition:
@@ -636,21 +635,6 @@ export function JobTable({
       next.splice(next.indexOf(to) + (prev.indexOf(from) < prev.indexOf(to) ? 1 : 0), 0, from);
       return next;
     });
-  };
-
-  const toggle = (id: string) => {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onSelect(next);
-  };
-
-  // Select-all acts on the visible (filtered) rows only.
-  const allVisibleSelected = sortedRows.length > 0 && sortedRows.every((r) => selected.has(r.job_id));
-  const toggleAll = () => {
-    const next = new Set(selected);
-    sortedRows.forEach((r) => (allVisibleSelected ? next.delete(r.job_id) : next.add(r.job_id)));
-    onSelect(next);
   };
 
   const filtering = Object.keys(tests).length > 0;
@@ -692,9 +676,6 @@ export function JobTable({
         <table className="job-table">
           <thead>
             <tr>
-              <th>
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} />
-              </th>
               {columns.map((c) => {
                 const rank = sort.findIndex((k) => k.key === c.key);
                 const sorted = rank >= 0 ? sort[rank] : null;
@@ -774,14 +755,7 @@ export function JobTable({
           </thead>
           <tbody>
             {sortedRows.map((row) => (
-              <tr key={row.job_id} className={row.dimmed ? "dimmed" : ""}>
-                <td>
-                  <input
-                    type="checkbox"
-                    checked={selected.has(row.job_id)}
-                    onChange={() => toggle(row.job_id)}
-                  />
-                </td>
+              <tr key={row.job_id}>
                 {columns.map((c) => (
                   <td key={c.key} className={c.cellClass?.(row)}>
                     {c.render(row, actions)}

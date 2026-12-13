@@ -1,9 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, type JobRow, type SearchFilters, type SearchProgress } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
 import { JobTable, publishedAgeMinutes } from "../components/JobTable";
-import { openJobUrls } from "../utils/applyBatch";
 
 /** 83_400 ms -> "01:23"; past an hour the minutes keep counting ("75:02"). */
 function formatDuration(ms: number): string {
@@ -37,7 +35,6 @@ const DEFAULT_KEYWORDS =
 const DEFAULT_LOCATION = "Central District, Israel";
 
 export function SearchPage() {
-  const qc = useQueryClient();
   const [keywords, setKeywords] = useState(DEFAULT_KEYWORDS);
   const [location, setLocation] = useState(DEFAULT_LOCATION);
   const [maxDays, setMaxDays] = useState("7");
@@ -46,7 +43,6 @@ export function SearchPage() {
   const [hybrid, setHybrid] = useState(true);
   const [maxPages, setMaxPages] = useState("3");
   const [rows, setRows] = useState<JobRow[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -119,7 +115,6 @@ export function SearchPage() {
     setWarnings([]);
     setProgress(null);
     setRows([]);
-    setSelected(new Set());
     try {
       await start((jobs, p, w) => {
         if (w) setWarnings(w);
@@ -145,25 +140,8 @@ export function SearchPage() {
   /** Closes the search request; the backend then stops fetching jobs from LinkedIn. */
   const stopSearch = () => abortRef.current?.abort();
 
-  const applyMutation = useMutation({
-    mutationFn: async () => {
-      const ids = [...selected];
-      const res = await api.apply(ids);
-      const urls = res.jobs.filter((j) => !j.dimmed).map((j) => j.url);
-      await openJobUrls(urls, async (remaining) =>
-        window.confirm(`${remaining} tabs remaining. Open next batch of 5?`)
-      );
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["pipeline"] });
-      runSearch();
-    },
-  });
-
   const dropRows = (gone: (r: JobRow) => boolean) => {
-    const removed = new Set(rows.filter(gone).map((r) => r.job_id));
     setRows((prev) => prev.filter((r) => !gone(r)));
-    setSelected((prev) => new Set([...prev].filter((id) => !removed.has(id))));
   };
 
   const excludeCompany = async (row: JobRow) => {
@@ -185,7 +163,7 @@ export function SearchPage() {
     }
   };
 
-  const handlePositionClick = async (job: JobRow) => {
+  const openDetails = async (job: JobRow) => {
     setSelectedJob(job);
     try {
       const full = await api.getJob(job.job_id);
@@ -195,12 +173,7 @@ export function SearchPage() {
       setRows((prev) =>
         prev.map((r) =>
           r.job_id === full.job_id
-            ? {
-                ...r,
-                lifecycle_status: full.lifecycle_status ?? null,
-                progress_stage: full.progress_stage ?? null,
-                dimmed: !!full.lifecycle_status,
-              }
+            ? { ...r, progress_stage: full.progress_stage ?? null }
             : r
         )
       );
@@ -336,21 +309,13 @@ export function SearchPage() {
                   Stop
                 </button>
               )}
-              <button
-                disabled={selected.size === 0}
-                onClick={() => applyMutation.mutate()}
-              >
-                Apply ({selected.size})
-              </button>
             </div>
           </div>
         </div>
         <div data-testid="results-table" className="table-area">
           <JobTable
             rows={rows}
-            selected={selected}
-            onSelect={setSelected}
-            onPositionClick={handlePositionClick}
+            onStatusClick={openDetails}
             onExcludeCompany={excludeCompany}
             onExcludePosition={excludePosition}
           />
@@ -358,7 +323,7 @@ export function SearchPage() {
       </div>
       <DetailsPanel
         job={selectedJob}
-        onUpdated={() => selectedJob && handlePositionClick(selectedJob)}
+        onUpdated={() => selectedJob && openDetails(selectedJob)}
         onClose={() => setSelectedJob(null)}
       />
     </div>

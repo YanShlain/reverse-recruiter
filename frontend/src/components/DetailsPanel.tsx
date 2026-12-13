@@ -8,15 +8,7 @@ interface Props {
   onClose: () => void;
 }
 
-const STAGES = ["applied", "screening", "interview", "offer", "hired", "withdrawn"];
-
-/** Lifecycle states (the Status column). "applied" = CV sent to this position. */
-const STATUSES: [string, string][] = [
-  ["in_progress", "In progress"],
-  ["applied", "Applied (CV sent)"],
-  ["skipped", "Skipped"],
-  ["rejected", "Rejected"],
-];
+const STAGES = ["applied", "screening", "interview", "offer", "hired", "withdrawn", "rejected"];
 
 export function DetailsPanel({ job, onUpdated, onClose }: Props) {
   const [notes, setNotes] = useState("");
@@ -43,11 +35,6 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
     });
     setNotes("");
     setWithWhom("");
-    onUpdated();
-  };
-
-  const updateStatus = async (status: string) => {
-    await api.updateJob(job.job_id, { lifecycle_status: status });
     onUpdated();
   };
 
@@ -92,31 +79,18 @@ export function DetailsPanel({ job, onUpdated, onClose }: Props) {
           </>
         )}
       </p>
-      <label className="details-field">
-        Status{" "}
+      <label>
+        Progress stage{" "}
         <select
-          data-testid="details-status"
-          value={job.lifecycle_status ?? ""}
-          onChange={(e) => updateStatus(e.target.value)}
+          data-testid="details-progress"
+          value={job.progress_stage ?? ""}
+          onChange={(e) => updateStage(e.target.value)}
         >
-          {!job.lifecycle_status && (
+          {!job.progress_stage && (
             <option value="" disabled>
               — not set —
             </option>
           )}
-          {STATUSES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <label>
-        Progress stage{" "}
-        <select
-          value={job.progress_stage || "applied"}
-          onChange={(e) => updateStage(e.target.value)}
-        >
           {STAGES.map((s) => (
             <option key={s} value={s}>
               {s}

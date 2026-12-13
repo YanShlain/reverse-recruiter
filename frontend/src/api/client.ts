@@ -93,11 +93,9 @@ export interface JobRow {
   work_type: string;
   salary?: string | null;
   url: string;
-  lifecycle_status?: string | null;
   progress_stage?: string | null;
   already_applied?: boolean | null;
   top_applicant?: boolean | null;
-  dimmed?: boolean;
 }
 
 export interface SearchFilters {
@@ -158,23 +156,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  apply: (jobIds: string[]) =>
-    request<{ jobs: { job_id: string; url: string; dimmed?: boolean }[] }>("/apply", {
-      method: "POST",
-      body: JSON.stringify({ job_ids: jobIds }),
-    }),
-  listPipeline: (lifecycle?: string, includeRejected = false) => {
-    const params = new URLSearchParams();
-    if (lifecycle) params.set("lifecycle", lifecycle);
-    if (includeRejected) params.set("include_rejected", "true");
-    const q = params.toString();
-    return request<PipelineJob[]>(`/pipeline${q ? `?${q}` : ""}`);
-  },
-  confirm: (jobIds: string[], action: "applied" | "skipped") =>
-    request<PipelineJob[]>("/pipeline/confirm", {
-      method: "POST",
-      body: JSON.stringify({ job_ids: jobIds, action }),
-    }),
+  listPipeline: () => request<PipelineJob[]>("/pipeline"),
   getJob: (jobId: string) => request<PipelineJob>(`/pipeline/${jobId}`),
   updateJob: (jobId: string, patch: Record<string, unknown>) =>
     request<PipelineJob>(`/pipeline/${jobId}`, {
