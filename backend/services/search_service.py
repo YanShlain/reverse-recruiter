@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from backend.domain.company_growth import has_premium_insights
 from backend.domain.entities import Job, PipelineJob, ProfileSnapshot
+from backend.domain.enums import ProgressStage
 from backend.domain.exclusions import company_key
 from backend.domain.gateways import ILinkedInGateway, IMatchScorer
 from backend.domain.repositories import IJobStore, ISearchStore
@@ -188,6 +189,13 @@ class SearchService:
                     if run.keeps(j) and company_key(j.company) not in keys and j.job_id not in ids
                 ]
                 merged = await self._jobs.merge_search_snapshot(shown, run.run_id)
+                # Latest stage wins over the JSON one; read per chunk so a rejection made
+                # while the search runs still applies. Rejected positions never come back.
+                stages = await self._store.latest_stages()
+                for j in merged:
+                    if j.job_id in stages:
+                        j.progress_stage = ProgressStage(stages[j.job_id])
+                merged = [j for j in merged if j.progress_stage != ProgressStage.REJECTED]
                 yield SearchChunk(jobs=merged, processed=min(start + chunk_size, total), total=total)
         except McpClientError as e:
             raise _service_error(e) from e

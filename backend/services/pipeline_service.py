@@ -2,20 +2,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from backend.domain.entities import InterviewEvent, PipelineJob
-from backend.domain.enums import InterviewType, LifecycleState, ProgressStage
-
-# States Apply never reopens: the job is returned dimmed instead of becoming in_progress.
-FINISHED_STATES = (
-    LifecycleState.APPLIED,
-    LifecycleState.SKIPPED,
-    LifecycleState.REJECTED,
-)
-# Confirm actions; "submitted" is the old name of "applied", still accepted.
-_CONFIRM = {
-    "applied": LifecycleState.APPLIED,
-    "submitted": LifecycleState.APPLIED,
-    "skipped": LifecycleState.SKIPPED,
-}
+from backend.domain.enums import InterviewType, ProgressStage
 from backend.domain.repositories import IApplicationStore, IJobStore
 
 
@@ -37,77 +24,41 @@ class PipelineService:
             job.job_id, job.company, job.position, stage.value, datetime.now(timezone.utc)
         )
 
-    async def list_pipeline(
-        self, lifecycle: str | None = None, include_rejected: bool = False
-    ) -> list[PipelineJob]:
-        return await self._jobs.list_by_lifecycle(lifecycle, include_rejected)
+    @staticmethod
+    def _with_stage(job: PipelineJob, stages: dict[str, str]) -> PipelineJob:
+        """The shown stage is the latest applications row; the JSON value is the fallback."""
+        stage = stages.get(job.job_id)
+        if stage is not None:
+            job.progress_stage = ProgressStage(stage)
+        return job
+
+    async def _shown(self, job: PipelineJob) -> PipelineJob:
+        return self._with_stage(job, await self._applications.latest_stages())
+
+    async def list_pipeline(self) -> list[PipelineJob]:
+        stages = await self._applications.latest_stages()
+        jobs = await self._jobs.list_with_stage(set(stages))
+        shown = [self._with_stage(j, stages) for j in jobs]
+        return [j for j in shown if j.progress_stage is not None]
 
     async def get_details(self, job_id: str) -> PipelineJob:
         job = await self._jobs.get_by_job_id(job_id)
         if not job:
             raise PipelineServiceError("Job not found", code="not_found")
-        return job
-
-    async def mark_in_progress(self, job_ids: list[str]) -> list[dict]:
-        urls: list[dict] = []
-        for job_id in job_ids:
-            job = await self._jobs.get_by_job_id(job_id)
-            if not job:
-                raise PipelineServiceError(f"Job {job_id} not found", code="not_found")
-            if job.lifecycle_status in FINISHED_STATES:
-                urls.append({"job_id": job_id, "url": job.url, "dimmed": True})
-                continue
-            job.lifecycle_status = LifecycleState.IN_PROGRESS
-            newly_applied = not job.progress_stage
-            if newly_applied:
-                job.progress_stage = ProgressStage.APPLIED
-            await self._jobs.upsert_pipeline(job)
-            if newly_applied:
-                await self._record(job, ProgressStage.APPLIED)
-            urls.append({"job_id": job_id, "url": job.url})
-        return urls
-
-    async def confirm(
-        self, job_ids: list[str], action: str
-    ) -> list[PipelineJob]:
-        state = _CONFIRM.get(action)
-        if state is None:
-            raise PipelineServiceError("Invalid action", code="invalid_action")
-        updated: list[PipelineJob] = []
-        for job_id in job_ids:
-            job = await self._jobs.get_by_job_id(job_id)
-            if not job:
-                continue
-            job.lifecycle_status = state
-            if state == LifecycleState.APPLIED:
-                job.submitted_at = datetime.now(timezone.utc)
-            await self._jobs.upsert_pipeline(job)
-            updated.append(job)
-        return updated
+        return await self._shown(job)
 
     async def update(
-        self,
-        job_id: str,
-        lifecycle_status: LifecycleState | None = None,
-        progress_stage: ProgressStage | None = None,
-        rejected: bool | None = None,
+        self, job_id: str, progress_stage: ProgressStage | None = None
     ) -> PipelineJob:
         job = await self._jobs.get_by_job_id(job_id)
         if not job:
             raise PipelineServiceError("Job not found", code="not_found")
-        if lifecycle_status is not None:
-            job.lifecycle_status = lifecycle_status
-            # submitted_at = when the CV went out (field name kept from the "submitted" days).
-            if lifecycle_status == LifecycleState.APPLIED and not job.submitted_at:
-                job.submitted_at = datetime.now(timezone.utc)
         if progress_stage is not None:
-            job.progress_stage = progress_stage
-        if rejected:
-            job.lifecycle_status = LifecycleState.REJECTED
-        await self._jobs.upsert_pipeline(job)
-        if progress_stage is not None:
+            # applications first: if SQLite is busy nothing is written and JSON never diverges.
             await self._record(job, progress_stage)
-        return job
+            job.progress_stage = progress_stage
+            await self._jobs.upsert_pipeline(job)
+        return await self._shown(job)
 
     async def add_interview(
         self,
@@ -129,7 +80,7 @@ class PipelineService:
         )
         job.interviews.append(event)
         await self._jobs.upsert_pipeline(job)
-        return job
+        return await self._shown(job)
 
     async def update_interview(
         self, job_id: str, event_id: str, patch: dict
@@ -151,7 +102,7 @@ class PipelineService:
         else:
             raise PipelineServiceError("Interview not found", code="not_found")
         await self._jobs.upsert_pipeline(job)
-        return job
+        return await self._shown(job)
 
     async def delete_interview(self, job_id: str, event_id: str) -> PipelineJob:
         job = await self._jobs.get_by_job_id(job_id)
@@ -159,7 +110,7 @@ class PipelineService:
             raise PipelineServiceError("Job not found", code="not_found")
         job.interviews = [e for e in job.interviews if e.id != event_id]
         await self._jobs.upsert_pipeline(job)
-        return job
+        return await self._shown(job)
 
     async def upsert_from_search(self, job_data: dict) -> PipelineJob:
         existing = await self._jobs.get_by_job_id(job_data["job_id"])

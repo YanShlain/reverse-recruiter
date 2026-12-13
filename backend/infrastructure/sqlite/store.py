@@ -11,6 +11,16 @@ from backend.domain.exclusions import company_key
 DB_FILE = "reverse_recruiter.db"
 BUSY_TIMEOUT_S = 5.0
 
+_APPLICATIONS = """CREATE TABLE {name} (
+  position_id       TEXT NOT NULL CHECK (position_id <> ''),
+  company           TEXT NOT NULL,
+  position_name     TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN
+                      ('applied','screening','interview','offer','hired','withdrawn','rejected')),
+  status_changed_at TEXT NOT NULL,
+  PRIMARY KEY (position_id, status)
+)"""
+
 # Constraints enforce the invariants: the database decides conflicts, never a prior SELECT.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS positions (
@@ -19,15 +29,7 @@ CREATE TABLE IF NOT EXISTS positions (
   position    TEXT NOT NULL,
   description TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS applications (
-  position_id       TEXT NOT NULL CHECK (position_id <> ''),
-  company           TEXT NOT NULL,
-  position_name     TEXT NOT NULL,
-  status            TEXT NOT NULL CHECK (status IN
-                      ('applied','screening','interview','offer','hired','withdrawn')),
-  status_changed_at TEXT NOT NULL,
-  PRIMARY KEY (position_id, status)
-);
+{applications}
 CREATE TABLE IF NOT EXISTS excluded_companies (
   company_key TEXT NOT NULL PRIMARY KEY CHECK (company_key <> ''),
   company     TEXT NOT NULL,
@@ -44,7 +46,9 @@ CREATE TABLE IF NOT EXISTS last_search (
   filters  TEXT NOT NULL,
   saved_at TEXT NOT NULL
 );
-"""
+""".replace(
+    "{applications}", _APPLICATIONS.format(name="IF NOT EXISTS applications") + ";"
+)
 
 
 def _now() -> str:
@@ -64,6 +68,36 @@ class SqliteStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as conn, conn:
             conn.executescript(_SCHEMA)
+        self._migrate_applications()
+
+    def _migrate_applications(self) -> None:
+        """Rebuild `applications` when its CHECK predates 'rejected' (SQLite cannot alter a CHECK).
+
+        BEGIN IMMEDIATE takes the write lock first, so concurrent starts migrate one at a time;
+        the "already migrated?" test runs inside the lock. Any error rolls everything back.
+        """
+        conn = sqlite3.connect(self._path, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='applications'"
+                ).fetchone()
+                if row is not None and "'rejected'" not in row[0]:
+                    conn.execute(_APPLICATIONS.format(name="applications_new"))
+                    conn.execute(
+                        "INSERT INTO applications_new(position_id, company, position_name, "
+                        "status, status_changed_at) SELECT position_id, company, position_name, "
+                        "status, status_changed_at FROM applications ORDER BY rowid"
+                    )
+                    conn.execute("DROP TABLE applications")
+                    conn.execute("ALTER TABLE applications_new RENAME TO applications")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
 
     def _connect(self) -> sqlite3.Connection:
         # Module global read at call time so tests can change the timeout.
@@ -121,6 +155,18 @@ class SqliteStore:
                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT(position_id, status) DO UPDATE SET "
                 "status_changed_at=excluded.status_changed_at",
                 (position_id, company, position_name, status, changed_at.isoformat()),
+            )
+
+    async def latest_stages(self) -> dict[str, str]:
+        """position_id -> status of its latest row (newest status_changed_at, then rowid)."""
+        with closing(self._connect()) as conn:
+            return dict(
+                conn.execute(
+                    "SELECT position_id, status FROM ("
+                    "SELECT position_id, status, ROW_NUMBER() OVER ("
+                    "PARTITION BY position_id ORDER BY status_changed_at DESC, rowid DESC) AS rn "
+                    "FROM applications) WHERE rn = 1"
+                ).fetchall()
             )
 
     async def save_last_search(self, filters: dict[str, Any]) -> None:

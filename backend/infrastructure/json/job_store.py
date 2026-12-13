@@ -2,18 +2,7 @@ import asyncio
 from pathlib import Path
 
 from backend.domain.entities import Job, PipelineJob
-from backend.domain.enums import LEGACY_SUBMITTED, LifecycleState
 from backend.infrastructure.json.atomic import read_json, write_json_atomic
-
-
-def _rename_submitted(data: dict[str, dict]) -> bool:
-    """Rewrite the merged-away "submitted" status as "applied"; True when anything changed."""
-    changed = False
-    for record in data.values():
-        if record.get("lifecycle_status") == LEGACY_SUBMITTED:
-            record["lifecycle_status"] = LifecycleState.APPLIED.value
-            changed = True
-    return changed
 
 
 class JsonJobStore:
@@ -23,10 +12,7 @@ class JsonJobStore:
 
     async def _read_map(self) -> dict[str, dict]:
         async with self._lock:
-            data = read_json(self._path, {})
-            if _rename_submitted(data):
-                write_json_atomic(self._path, data)  # converted once, on the first read
-            return data
+            return read_json(self._path, {})
 
     async def _write_map(self, data: dict[str, dict]) -> None:
         async with self._lock:
@@ -37,28 +23,15 @@ class JsonJobStore:
         row = data.get(job_id)
         return PipelineJob.model_validate(row) if row else None
 
-    async def list_by_lifecycle(
-        self, state: str | None = None, include_rejected: bool = False
-    ) -> list[PipelineJob]:
+    async def list_with_stage(self, stage_ids: set[str]) -> list[PipelineJob]:
+        """Jobs with a stored stage or a stage in `stage_ids` (the applications table), by position."""
         data = await self._read_map()
         jobs = [
             PipelineJob.model_validate(v)
-            for v in data.values()
-            if v.get("lifecycle_status")
+            for k, v in data.items()
+            if v.get("progress_stage") or k in stage_ids
         ]
-        if state is None:
-            return sorted(jobs, key=lambda j: j.position)
-        try:
-            wanted = LifecycleState(state)  # the old "submitted" means APPLIED
-        except ValueError:
-            return []
-        if wanted == LifecycleState.APPLIED and include_rejected:
-            return [
-                j
-                for j in jobs
-                if j.lifecycle_status in (LifecycleState.APPLIED, LifecycleState.REJECTED)
-            ]
-        return [j for j in jobs if j.lifecycle_status == wanted]
+        return sorted(jobs, key=lambda j: j.position)
 
     async def upsert_pipeline(self, job: PipelineJob) -> None:
         data = await self._read_map()
@@ -74,7 +47,6 @@ class JsonJobStore:
             existing = data.get(job.job_id)
             if existing:
                 pj = PipelineJob.model_validate(existing)
-                job.lifecycle_status = pj.lifecycle_status
                 job.progress_stage = pj.progress_stage
                 pj.last_search_run_id = search_run_id
                 pj.match_score = job.match_score

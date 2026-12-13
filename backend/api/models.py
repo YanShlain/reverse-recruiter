@@ -1,9 +1,9 @@
 from datetime import datetime as DateTime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, StringConstraints
 
-from backend.domain.enums import LifecycleState, ProgressStage
+from backend.domain.enums import ProgressStage
 from backend.domain.search_filters import SearchFilters
 
 
@@ -36,31 +36,14 @@ class JobRow(BaseModel):
     work_type: str
     salary: str | None = None
     url: str
-    lifecycle_status: str | None = None
     progress_stage: str | None = None
     already_applied: bool | None = None
     top_applicant: bool | None = None
-    dimmed: bool = False
-
-
-class ApplyRequest(BaseModel):
-    job_ids: list[str] = Field(min_length=1)
-
-
-class ApplyResponse(BaseModel):
-    jobs: list[dict]
-
-
-class ConfirmRequest(BaseModel):
-    job_ids: list[str] = Field(min_length=1)
-    action: str
 
 
 class PipelineUpdateRequest(BaseModel):
-    # Enums, so an unknown value is a 422 rather than a server error.
-    lifecycle_status: LifecycleState | None = None
+    # Enum, so an unknown value is a 422 rather than a server error; other keys are ignored.
     progress_stage: ProgressStage | None = None
-    rejected: bool | None = None
 
 
 class InterviewCreateRequest(BaseModel):
