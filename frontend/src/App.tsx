@@ -9,8 +9,7 @@ export function App() {
         <strong>ReverseRecruiter</strong>
         <nav>
           <Link to="/">Search</Link>
-          <Link to="/pipeline?filter=in_progress">Pipeline</Link>
-          <Link to="/pipeline?filter=in_progress">Review queue</Link>
+          <Link to="/pipeline">Pipeline</Link>
         </nav>
       </header>
       <Routes>
