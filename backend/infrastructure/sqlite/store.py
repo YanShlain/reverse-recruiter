@@ -170,6 +170,18 @@ class SqliteStore:
                 ).fetchall()
             )
 
+    async def latest_status_dates(self) -> dict[str, str]:
+        """position_id -> status_changed_at of the same latest row latest_stages() picks."""
+        with closing(self._connect()) as conn:
+            return dict(
+                conn.execute(
+                    "SELECT position_id, status_changed_at FROM ("
+                    "SELECT position_id, status_changed_at, ROW_NUMBER() OVER ("
+                    "PARTITION BY position_id ORDER BY status_changed_at DESC, rowid DESC) AS rn "
+                    "FROM applications) WHERE rn = 1"
+                ).fetchall()
+            )
+
     async def save_last_search(self, filters: dict[str, Any]) -> None:
         with closing(self._connect()) as conn, conn:
             conn.execute(

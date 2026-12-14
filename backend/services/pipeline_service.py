@@ -25,20 +25,29 @@ class PipelineService:
         )
 
     @staticmethod
-    def _with_stage(job: PipelineJob, stages: dict[str, str]) -> PipelineJob:
+    def _with_stage(
+        job: PipelineJob, stages: dict[str, str], dates: dict[str, str]
+    ) -> PipelineJob:
         """The shown stage is the latest applications row; the JSON value is the fallback."""
         stage = stages.get(job.job_id)
         if stage is not None:
             job.progress_stage = ProgressStage(stage)
+        # Unconditional: a JSON-only stage has no date, whatever the JSON record carries.
+        job.status_changed_at = dates.get(job.job_id)
         return job
 
     async def _shown(self, job: PipelineJob) -> PipelineJob:
-        return self._with_stage(job, await self._applications.latest_stages())
+        return self._with_stage(
+            job,
+            await self._applications.latest_stages(),
+            await self._applications.latest_status_dates(),
+        )
 
     async def list_pipeline(self) -> list[PipelineJob]:
         stages = await self._applications.latest_stages()
+        dates = await self._applications.latest_status_dates()
         jobs = await self._jobs.list_with_stage(set(stages))
-        shown = [self._with_stage(j, stages) for j in jobs]
+        shown = [self._with_stage(j, stages, dates) for j in jobs]
         return [j for j in shown if j.progress_stage is not None]
 
     async def get_details(self, job_id: str) -> PipelineJob:
