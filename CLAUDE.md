@@ -19,7 +19,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`; `backend/infrastructure/sqlite/store.py`: `DATA_DIR/reverse_recruiter.db` (`positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`) (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
 | UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, X exclusions, Status button opens the details panel; on return it resyncs stages from `GET /pipeline` and drops rows set to `rejected`), `PipelinePage.tsx` (one table of staged jobs); search form, results and the running search are kept in `frontend/src/state/SearchContext.tsx` (`SearchProvider` in `App.tsx`) |
-| Status column look | `JobTable.tsx` `stageLabel` (capitalized: "Screening"; "N/A" when none) and `index.css` `.status-stage` (bold green) / `.status-na` (bold grey) |
+| Status column look | `JobTable.tsx` `stageLabel` (capitalized: "Screening"; "N/A" when none) and `index.css` `.status-stage` (bold green) / `.status-na` (bold grey) / `.status-applied` (plain, inherited color) / `.status-rejected` (bold `#495057`). `#` row-number column (fixed first, both tables) and Pipeline-only "Date" column (`formatStatusDate`, `showDate` prop) are in `JobTable.tsx` |
 | UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (progress stage, interviews); routes `/` and `/pipeline` in `App.tsx` |
 | Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
 | Opening a job on LinkedIn | the Position cell is a link (`target="_blank"`) in `frontend/src/components/JobTable.tsx`; there is no Apply flow |
@@ -56,9 +56,9 @@ Design, workplan, failure modes, gate commands and the interview walkthrough: `d
 
 Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/progress-status-column/` (`walkthrough.md`). Removes `LifecycleState` (and `POST /apply`, `POST /pipeline/confirm`, the Review queue, Skip, dimming) end to end; adds `ProgressStage.REJECTED` (the `applications` CHECK is rebuilt in place, rows kept). The Status column shows the latest `applications` stage (JSON `progress_stage` as fallback) as a button opening the details panel ("N/A" when none); Position becomes the LinkedIn link; the URL column goes; rejected positions never return in search results. Favicon `frontend/public/favicon.svg`. Tests are acceptance criteria; do not weaken them.
 
-## Job: status-date-row-numbers (in progress)
+## Job: status-date-row-numbers (done)
 
-Design, workplan and gate commands: `docs/status-date-row-numbers/`. Adds `status_changed_at` (latest `applications` row, same row as the stage; `SqliteStore.latest_status_dates()`) to pipeline and search rows; a Pipeline-only sortable "Date" column (`14 Dec 2026`, local time, "—" when null); Applied in normal text, Rejected bold `#495057`; a fixed `#` row-number column in both tables (index in the server array, unchanged by sort/filter). Tests are acceptance criteria; do not weaken them.
+Design, walkthrough, progress and gate commands: `docs/status-date-row-numbers/` (`walkthrough.md` has the interview deep-dive). Verified: pytest 344 passed, Playwright 83 passed. Adds `status_changed_at` (latest `applications` row, same row as the stage; `SqliteStore.latest_status_dates()`) to pipeline and search rows; a Pipeline-only sortable "Date" column (`14 Dec 2026`, local time, "—" when null); Applied in normal text, Rejected bold `#495057`; a fixed `#` row-number column in both tables (index in the server array, unchanged by sort/filter). Tests are acceptance criteria; do not weaken them.
 
 ## Branching
 

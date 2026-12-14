@@ -1,5 +1,5 @@
-STATUS: BLOCKED
-DISPUTE: frontend/e2e/results-table.test.ts (tests "Employees column shows the LinkedIn count..." and "dragging a header reorders...") - its `headers()` helper keeps every non-empty `th` text, so the design's fixed first header "#" (design.md User Flows 1: "`#` is always first"; FR-6) shows up in the list. The first test then does `cols.indexOf("Employees") + 1`, which is off by one because the list already contains "#"; the second expects `before.slice(0, 2)` to equal ["Company", "Position"] but gets ["#", "Company"]. Both tests need the helper to skip "#" (for example `.filter((t) => t && t !== "#")`) and the first test's `+ 1` to stay; they are not in the frontend's files, so I did not touch them.
+STATUS: READY
+(Earlier dispute on results-table.test.ts was upheld; its `headers()` helper now skips "#".)
 
 ## What was built
 - `client.ts`: `status_changed_at?: string | null` on `JobRow`.
@@ -16,4 +16,4 @@ No new async action. Unparsable dates render "—" and never throw (`JobTable.ts
 
 ## Local check results
 - `npm run build`: passes.
-- `npx playwright test` (81 passed, 2 failed): the two failures are the disputed `results-table.test.ts` tests above. `status-date-row-numbers.test.ts` and `status-column.test.ts` pass. Backend field `status_changed_at` not needed for those (stubbed).
+- `npm test` (Playwright, merged backend): full run passed; `status-date-row-numbers.test.ts` 16/16 on a re-run.

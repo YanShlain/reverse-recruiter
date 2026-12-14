@@ -159,6 +159,16 @@ Design, walkthrough and progress: [docs/progress-status-column/](docs/progress-s
 - **Tests:** `uv run pytest`; in `frontend/`: `npm run build`, `npm test` (`e2e/status-column.test.ts`, `position-link.test.ts`, `favicon.test.ts`).
 - **Architecture:** the shown stage is the newest `applications` row per position (`SqliteStore.latest_stages()`), with the JSON `progress_stage` as fallback. `PATCH /pipeline/{job_id}` writes SQLite first, then JSON.
 
+### Status date, Applied/Rejected look and row numbers
+
+Design, walkthrough and progress: [docs/status-date-row-numbers/](docs/status-date-row-numbers/).
+
+- **What it does:** the Pipeline table has a "Date" column (next to Status) showing when the job's stage was last set, as `14 Dec 2026` in your local time, or "—" when there is no history. It sorts (first click newest first) and has a filter list. "Applied" is shown in plain text, not bold or green; "Rejected" is bold dark grey. Both the Search and Pipeline tables start with a `#` column: each job keeps its number when you sort or filter, and numbers are rebuilt after each new search.
+- **Run:** nothing new; same commands as above.
+- **Use:** in mock mode, press Search, set a job's stage to "applied" in the details panel (click its Status button), then open "Pipeline" and click the "Date" header. API: `GET /pipeline`, `GET|PATCH /pipeline/{job_id}` and search rows now carry `status_changed_at` (ISO-8601, or `null` when the job has no stage row).
+- **Tests:** `uv run pytest`; in `frontend/`: `npm run build`, `npm test` (`e2e/status-date-row-numbers.test.ts`).
+- **Architecture:** `SqliteStore.latest_status_dates()` reads the date of the same latest `applications` row that gives the stage; no schema change. Row numbers are the index in the rows the server returned, computed in `JobTable.tsx`.
+
 ---
 
 ## REST API (`/api/v1`)
