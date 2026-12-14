@@ -189,6 +189,16 @@ button:disabled {
   color: #6c757d;
 }
 
+.status-applied {
+  font-weight: 400;
+  color: inherit;
+}
+
+.status-rejected {
+  font-weight: 700;
+  color: #495057;
+}
+
 .status-stage {
   font-weight: 700;
   color: #198754;

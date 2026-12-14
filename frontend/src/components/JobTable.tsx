@@ -7,6 +7,8 @@ interface Props {
   /** When given, the X buttons are rendered; the promise settles when the request is done. */
   onExcludeCompany?: (row: JobRow) => Promise<void>;
   onExcludePosition?: (row: JobRow) => Promise<void>;
+  /** Show the Date column (status change date). */
+  showDate?: boolean;
 }
 
 type SortDir = "asc" | "desc";
@@ -34,6 +36,10 @@ interface Column {
   filter: "list" | "condition";
   filterText?: (row: JobRow) => string;
   cellClass?: (row: JobRow) => string | undefined;
+  /** Direction of the first header click; default ascending. */
+  firstDir?: SortDir;
+  /** Menu sort wording [ascending, descending]; replaces the default. */
+  sortLabels?: [string, string];
 }
 
 /** Company key as the backend computes it. */
@@ -73,6 +79,18 @@ const text = (v: string | null | undefined): SortValue => (v ? v.toLowerCase() :
 /** "screening" -> "Screening"; no stage -> "N/A". */
 const stageLabel = (stage: string | null | undefined): string =>
   stage ? stage.charAt(0).toUpperCase() + stage.slice(1) : "N/A";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const NO_DATE = "—";
+const DATE_KEY = "status_changed_at";
+
+/** ISO timestamp -> "14 Dec 2026" in the browser's local date; null or unparsable -> "—". */
+export function formatStatusDate(iso: string | null | undefined): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(ms)) return NO_DATE;
+  const d = new Date(ms);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
 
 const COLUMNS: Column[] = [
   {
@@ -228,7 +246,15 @@ const COLUMNS: Column[] = [
     render: (r, a) => (
       <button
         type="button"
-        className={r.progress_stage ? "status-btn status-stage" : "status-btn status-na"}
+        className={
+          r.progress_stage === "applied"
+            ? "status-btn status-applied"
+            : r.progress_stage === "rejected"
+              ? "status-btn status-rejected"
+              : r.progress_stage
+                ? "status-btn status-stage"
+                : "status-btn status-na"
+        }
         data-testid="status-button"
         title="Open details"
         onClick={() => a.onStatusClick(r)}
@@ -239,6 +265,19 @@ const COLUMNS: Column[] = [
     sortValue: (r) => text(r.progress_stage),
     filter: "list",
     filterText: (r) => stageLabel(r.progress_stage),
+  },
+  {
+    key: DATE_KEY,
+    label: "Date",
+    render: (r) => formatStatusDate(r.status_changed_at),
+    sortValue: (r) => {
+      const ms = r.status_changed_at ? Date.parse(r.status_changed_at) : NaN;
+      return Number.isNaN(ms) ? null : ms;
+    },
+    filter: "list",
+    filterText: (r) => formatStatusDate(r.status_changed_at),
+    firstDir: "desc",
+    sortLabels: ["oldest → newest", "newest → oldest"],
   },
 ];
 
@@ -281,14 +320,15 @@ export interface SortKey {
  * ascending -> descending -> original order. Shift+click keeps the other sorted columns:
  * it adds the column last (ascending), flips it to descending, then removes it.
  */
-export function nextSort(sort: SortKey[], key: string, add: boolean): SortKey[] {
+export function nextSort(sort: SortKey[], key: string, add: boolean, firstDir: SortDir = "asc"): SortKey[] {
   const i = sort.findIndex((k) => k.key === key);
+  const secondDir: SortDir = firstDir === "asc" ? "desc" : "asc";
   if (!add) {
-    if (sort.length === 1 && i === 0) return sort[0].dir === "asc" ? [{ key, dir: "desc" }] : [];
-    return [{ key, dir: "asc" }];
+    if (sort.length === 1 && i === 0) return sort[0].dir === firstDir ? [{ key, dir: secondDir }] : [];
+    return [{ key, dir: firstDir }];
   }
-  if (i < 0) return [...sort, { key, dir: "asc" }];
-  if (sort[i].dir === "asc") return sort.map((k, j) => (j === i ? { key, dir: "desc" } : k));
+  if (i < 0) return [...sort, { key, dir: firstDir }];
+  if (sort[i].dir === firstDir) return sort.map((k, j) => (j === i ? { key, dir: secondDir } : k));
   return sort.filter((_, j) => j !== i);
 }
 
@@ -384,8 +424,8 @@ function FilterMenu({
   }, [anchor, onClose]);
 
   const isNumber = column.filter === "condition";
-  const ascLabel = isNumber ? "smallest → largest" : "A → Z";
-  const descLabel = isNumber ? "largest → smallest" : "Z → A";
+  const ascLabel = column.sortLabels?.[0] ?? (isNumber ? "smallest → largest" : "A → Z");
+  const descLabel = column.sortLabels?.[1] ?? (isNumber ? "largest → smallest" : "Z → A");
   const others = sort.filter((k) => k.key !== column.key);
   const inSort = others.length !== sort.length;
   const sortBy = (dir: SortDir, then: boolean) => {
@@ -535,6 +575,7 @@ export function JobTable({
   onStatusClick,
   onExcludeCompany,
   onExcludePosition,
+  showDate = false,
 }: Props) {
   const [sort, setSort] = useState<SortKey[]>([]);
   const [order, setOrder] = useState<string[]>(loadOrder);
@@ -555,7 +596,9 @@ export function JobTable({
     }
   }, [order]);
 
-  const columns = order.map((k) => BY_KEY.get(k)!);
+  const columns = order.filter((k) => showDate || k !== DATE_KEY).map((k) => BY_KEY.get(k)!);
+  /** Row numbers follow the rows given by the server, not the sort or filter. */
+  const numbers = useMemo(() => new Map(rows.map((r, i) => [r.job_id, i + 1])), [rows]);
   const isDefaultOrder = order.join() === DEFAULT_ORDER.join();
 
   /** Active filters by column key. */
@@ -680,6 +723,7 @@ export function JobTable({
         <table className="job-table">
           <thead>
             <tr>
+              <th data-testid="col-row_number">#</th>
               {columns.map((c) => {
                 const rank = sort.findIndex((k) => k.key === c.key);
                 const sorted = rank >= 0 ? sort[rank] : null;
@@ -717,7 +761,7 @@ export function JobTable({
                       setDragKey(null);
                       setDropKey(null);
                     }}
-                    onClick={c.sortValue ? (e) => setSort((s) => nextSort(s, c.key, e.shiftKey)) : undefined}
+                    onClick={c.sortValue ? (e) => setSort((s) => nextSort(s, c.key, e.shiftKey, c.firstDir)) : undefined}
                     title={
                       c.hint ??
                       (c.sortValue ? "Click to sort, Shift+click to add to the sort, drag to move" : "Drag to move")
@@ -760,6 +804,7 @@ export function JobTable({
           <tbody>
             {sortedRows.map((row) => (
               <tr key={row.job_id}>
+                <td data-testid="row-number">{numbers.get(row.job_id)}</td>
                 {columns.map((c) => (
                   <td key={c.key} className={c.cellClass?.(row)}>
                     {c.render(row, actions)}

@@ -94,6 +94,7 @@ export interface JobRow {
   salary?: string | null;
   url: string;
   progress_stage?: string | null;
+  status_changed_at?: string | null;
   already_applied?: boolean | null;
   top_applicant?: boolean | null;
 }
