@@ -12,6 +12,7 @@ type Row = Record<string, unknown> & { job_id: string; company: string; position
 
 const STAGES = ["applied", "screening", "interview", "offer", "hired", "withdrawn", "rejected"];
 const NA_COLOR = "rgb(108, 117, 125)";
+const STAGE_COLOR = "rgb(25, 135, 84)"; // #198754, bold green
 
 const stubRow = (job_id: string, extra: Record<string, unknown> = {}): Row => ({
   job_id,
@@ -100,7 +101,7 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
-test("scenario 9 / FR-4: Status shows the stage as a button; no stage is a bold grey N/A button", async ({
+test("scenario 9 / FR-4: Status shows the stage capitalized as a bold green button; no stage is a bold grey N/A button", async ({
   page,
 }) => {
   await searchStubbed(page, [
@@ -110,10 +111,12 @@ test("scenario 9 / FR-4: Status shows the stage as a button; no stage is a bold 
   await expect(page.getByTestId("col-progress_stage")).toContainText("Status");
 
   const staged = statusOf(rowWith(page, "Status Role st-9a"));
-  await expect(staged).toHaveText("screening");
-  await expect(staged).toHaveAccessibleName("screening");
+  await expect(staged).toHaveText("Screening");
+  await expect(staged).toHaveAccessibleName("Screening");
   await expect(staged).toHaveAttribute("type", "button");
   await expect(staged).not.toHaveClass(/\bstatus-na\b/);
+  await expect(staged).toHaveCSS("font-weight", "700");
+  await expect(staged).toHaveCSS("color", STAGE_COLOR);
 
   const na = statusOf(rowWith(page, "Status Role st-9b"));
   await expect(na).toHaveText("N/A");
@@ -161,7 +164,7 @@ test("scenario 10 / FM-16: a Status click (stage or N/A) opens the panel; the Po
   await tab.close();
 });
 
-test("scenario 12 / scenario 13: no lifecycle select; Progress lists 7 stages and rejected updates the row", async ({
+test("scenario 12 / scenario 13: no lifecycle select; Progress lists 7 stages; rejected removes the row from the results", async ({
   page,
 }) => {
   const { patches } = await stubPipeline(page, [stubRow("st-13", { progress_stage: null })]);
@@ -177,11 +180,9 @@ test("scenario 12 / scenario 13: no lifecycle select; Progress lists 7 stages an
 
   await select.selectOption("rejected");
   await expect.poll(() => patches).toEqual([{ id: "st-13", body: { progress_stage: "rejected" } }]);
-  await expect(statusOf(row)).toHaveText("rejected");
-  await expect(statusOf(row)).not.toHaveClass(/\bstatus-na\b/);
+  // search-keep-results: a rejected position leaves the search results at once
+  await expect(rows(page)).toHaveCount(0);
   await expect(select).toHaveValue("rejected");
-  // Assumption 5: the row stays in the current table until the next search
-  await expect(rows(page)).toHaveCount(1);
   expect(patches).toHaveLength(1);
 });
 
@@ -202,7 +203,7 @@ test("FM-15: the first stage choice of a stage-less job is not swallowed by the 
   await select.selectOption("applied");
   await expect.poll(() => patches).toEqual([{ id: "st-15", body: { progress_stage: "applied" } }]);
   await expect(select).toHaveValue("applied");
-  await expect(statusOf(row)).toHaveText("applied");
+  await expect(statusOf(row)).toHaveText("Applied");
   expect(patches).toHaveLength(1);
 });
 
@@ -220,8 +221,8 @@ test("scenario 15 / FR-12: Pipeline is one table of staged jobs, without tabs, R
     await expect(page.getByRole("heading", { name: "Pipeline", exact: true })).toBeVisible();
     await expect(page.locator("table")).toHaveCount(1);
     await expect(rows(page)).toHaveCount(3);
-    expect((await statusTexts(page)).sort()).toEqual(["rejected", "screening", "withdrawn"]);
-    await expect(statusOf(rowWith(page, "Pipe Role Three"))).toHaveText("rejected");
+    expect((await statusTexts(page)).sort()).toEqual(["Rejected", "Screening", "Withdrawn"]);
+    await expect(statusOf(rowWith(page, "Pipe Role Three"))).toHaveText("Rejected");
     for (const name of ["In progress", "Applied", "Skipped", "Include rejected", "Review queue"]) {
       await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
     }
@@ -246,7 +247,7 @@ test("scenario 16: on the Pipeline page a Status click opens the panel; a stage 
   await page.goto("/pipeline");
   await expect(rows(page)).toHaveCount(1);
   const row = rowWith(page, "Pipe Role Sixteen");
-  await expect(statusOf(row)).toHaveText("screening");
+  await expect(statusOf(row)).toHaveText("Screening");
   const listedBefore = listUrls.length;
 
   await statusOf(row).click();
@@ -255,7 +256,7 @@ test("scenario 16: on the Pipeline page a Status click opens the panel; a stage 
 
   await expect.poll(() => patches).toEqual([{ id: "st-16", body: { progress_stage: "interview" } }]);
   await expect.poll(() => listUrls.length).toBeGreaterThan(listedBefore);
-  await expect(statusOf(row)).toHaveText("interview");
+  await expect(statusOf(row)).toHaveText("Interview");
   await expect(page.getByTestId("details-progress")).toHaveValue("interview");
 });
 
@@ -271,13 +272,13 @@ test("scenario 20 / FR-5: the Status filter lists the stages and N/A; unchecking
   await expect(page.getByTestId("filter-btn-progress_stage")).toHaveAccessibleName("Filter Status");
   await page.getByTestId("filter-btn-progress_stage").click();
   await expect(menu(page)).toBeVisible();
-  await expect(menuValues(page)).toHaveText(["applied", "screening", "N/A"]);
+  await expect(menuValues(page)).toHaveText(["Applied", "Screening", "N/A"]);
 
   await menuValues(page).last().locator("input").uncheck();
   await expect(rows(page)).toHaveCount(2);
   await expect(rowWith(page, "Status Role st-20c")).toHaveCount(0);
   await expect(rowWith(page, "Status Role st-20d")).toHaveCount(0);
-  expect((await statusTexts(page)).sort()).toEqual(["applied", "screening"]);
+  expect((await statusTexts(page)).sort()).toEqual(["Applied", "Screening"]);
 });
 
 test("scenario 21: Status sorts by stage text with N/A last in both directions", async ({ page }) => {
@@ -290,10 +291,10 @@ test("scenario 21: Status sorts by stage text with N/A last in both directions",
   const header = page.getByTestId("col-progress_stage");
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
-  await expect.poll(() => statusTexts(page)).toEqual(["applied", "interview", "screening", "N/A"]);
+  await expect.poll(() => statusTexts(page)).toEqual(["Applied", "Interview", "Screening", "N/A"]);
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "descending");
-  await expect.poll(() => statusTexts(page)).toEqual(["screening", "interview", "applied", "N/A"]);
+  await expect.poll(() => statusTexts(page)).toEqual(["Screening", "Interview", "Applied", "N/A"]);
 });
 
 test("scenario 23 / NFR-4: Tab reaches the Position link and the Status button; Enter opens the panel", async ({

@@ -70,6 +70,10 @@ function firstNumber(text: string | null | undefined): number | null {
 
 const text = (v: string | null | undefined): SortValue => (v ? v.toLowerCase() : null);
 
+/** "screening" -> "Screening"; no stage -> "N/A". */
+const stageLabel = (stage: string | null | undefined): string =>
+  stage ? stage.charAt(0).toUpperCase() + stage.slice(1) : "N/A";
+
 const COLUMNS: Column[] = [
   {
     key: "company",
@@ -224,17 +228,17 @@ const COLUMNS: Column[] = [
     render: (r, a) => (
       <button
         type="button"
-        className={r.progress_stage ? "status-btn" : "status-btn status-na"}
+        className={r.progress_stage ? "status-btn status-stage" : "status-btn status-na"}
         data-testid="status-button"
         title="Open details"
         onClick={() => a.onStatusClick(r)}
       >
-        {r.progress_stage || "N/A"}
+        {stageLabel(r.progress_stage)}
       </button>
     ),
     sortValue: (r) => text(r.progress_stage),
     filter: "list",
-    filterText: (r) => r.progress_stage || "N/A",
+    filterText: (r) => stageLabel(r.progress_stage),
   },
 ];
 

@@ -96,13 +96,13 @@ export function SearchPage() {
       const full = await api.getJob(job.job_id);
       // Ignore a late response if the panel was closed or switched meanwhile.
       setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? full : prev));
-      // Keep the row in step with a Status changed in the details panel.
+      // Keep the row in step with a Status changed in the details panel; Rejected leaves the results.
       setRows((prev) =>
-        prev.map((r) =>
-          r.job_id === full.job_id
-            ? { ...r, progress_stage: full.progress_stage ?? null }
-            : r
-        )
+        full.progress_stage === REJECTED
+          ? prev.filter((r) => r.job_id !== full.job_id)
+          : prev.map((r) =>
+              r.job_id === full.job_id ? { ...r, progress_stage: full.progress_stage ?? null } : r
+            )
       );
     } catch {
       setSelectedJob((prev) => (prev && prev.job_id === job.job_id ? job : prev));

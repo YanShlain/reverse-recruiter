@@ -189,6 +189,11 @@ button:disabled {
   color: #6c757d;
 }
 
+.status-stage {
+  font-weight: 700;
+  color: #198754;
+}
+
 .page-header {
   display: flex;
   justify-content: space-between;
