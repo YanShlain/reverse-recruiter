@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { api, type JobRow, type SearchFilters, type SearchProgress } from "../api/client";
+import { useEffect, useState } from "react";
+import { api, type JobRow } from "../api/client";
 import { DetailsPanel } from "../components/DetailsPanel";
-import { JobTable, publishedAgeMinutes } from "../components/JobTable";
+import { JobTable } from "../components/JobTable";
+import { useSearch } from "../state/SearchContext";
 
 /** 83_400 ms -> "01:23"; past an hour the minutes keep counting ("75:02"). */
 function formatDuration(ms: number): string {
@@ -10,135 +11,61 @@ function formatDuration(ms: number): string {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
-/** Whole days, as the backend counts them ("5 hours ago" is 0). */
-function ageDays(row: JobRow): number | null {
-  const m = publishedAgeMinutes(row.published);
-  return m === null ? null : Math.floor(m / 1440);
-}
-
-/** Same order as the backend: newest first (unknown age last), then best match. */
-function sortRows(rows: JobRow[]): JobRow[] {
-  return [...rows].sort((a, b) => {
-    const da = ageDays(a);
-    const db = ageDays(b);
-    if ((da === null) !== (db === null)) return da === null ? 1 : -1;
-    if (da !== db) return (da ?? 0) - (db ?? 0);
-    return (b.match_score ?? 0) - (a.match_score ?? 0);
-  });
-}
-
-const DEFAULT_KEYWORDS =
-  '("Software Engineer" OR "AI Engineer" OR "Staff Engineer" OR "Tech Lead" OR "Backend" OR ' +
-  '"Developer" OR "Team Lead" OR "Team Leader" OR "Software Engineering Manager" OR ' +
-  '"SW Engineer" OR "Full Stack Engineer" OR "Back End Developer") ' +
-  "NOT (Researcher OR PhD OR Intern)";
-const DEFAULT_LOCATION = "Central District, Israel";
+/** A rejected position never shows in the search results. */
+const REJECTED = "rejected";
 
 export function SearchPage() {
-  const [keywords, setKeywords] = useState(DEFAULT_KEYWORDS);
-  const [location, setLocation] = useState(DEFAULT_LOCATION);
-  const [maxDays, setMaxDays] = useState("7");
-  const [minScore, setMinScore] = useState("60");
-  const [onsite, setOnsite] = useState(true);
-  const [hybrid, setHybrid] = useState(true);
-  const [maxPages, setMaxPages] = useState("3");
-  const [rows, setRows] = useState<JobRow[]>([]);
+  // The form, results and a running search live in SearchProvider, so they survive a tab switch.
+  const {
+    keywords,
+    setKeywords,
+    location,
+    setLocation,
+    maxDays,
+    setMaxDays,
+    minScore,
+    setMinScore,
+    onsite,
+    setOnsite,
+    hybrid,
+    setHybrid,
+    maxPages,
+    setMaxPages,
+    rows,
+    setRows,
+    error,
+    setError,
+    warnings,
+    loading,
+    progress,
+    elapsedMs,
+    stopped,
+    runSearch,
+    stopSearch,
+  } = useSearch();
   const [selectedJob, setSelectedJob] = useState<JobRow | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState<SearchProgress | null>(null);
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  /** True when the user pressed Stop on the last search. */
-  const [stopped, setStopped] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
 
-  // Leaving the page stops a running search, so the backend does not keep fetching for nobody.
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  // Ticks while a search runs; keeps the final duration on screen afterwards.
+  // Back from the Pipeline page: bring kept rows in step with stages changed there.
   useEffect(() => {
-    if (!loading) return;
-    const t0 = performance.now();
-    setElapsedMs(0);
-    const id = window.setInterval(() => setElapsedMs(performance.now() - t0), 100);
-    return () => {
-      window.clearInterval(id);
-      setElapsedMs(performance.now() - t0);
-    };
-  }, [loading]);
-
-  // Fill the form once with the last search; defaults stay if there is none or the call fails.
-  useEffect(() => {
+    if (rows.length === 0) return;
     let cancelled = false;
     api
-      .getLastSearch()
-      .then((last) => {
-        if (cancelled || !last) return;
-        setKeywords(last.keywords);
-        setLocation(last.location ?? "");
-        setMaxDays(last.max_days_old?.toString() ?? "");
-        setMinScore(last.min_match_score?.toString() ?? "");
-        setMaxPages(String(last.max_pages));
-        setOnsite(last.work_type.includes("on-site"));
-        setHybrid(last.work_type.includes("hybrid"));
+      .listPipeline()
+      .then((staged) => {
+        if (cancelled) return;
+        const stages = new Map(staged.map((j) => [j.job_id, j.progress_stage ?? null]));
+        setRows((prev) =>
+          prev
+            .map((r) => ({ ...r, progress_stage: stages.get(r.job_id) ?? null }))
+            .filter((r) => r.progress_stage !== REJECTED)
+        );
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
+    // Once per visit to the page; rows that arrive later come from the backend up to date.
   }, []);
-
-  const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v));
-  const filters: SearchFilters = {
-    keywords,
-    location: location || null,
-    max_days_old: numOrNull(maxDays),
-    min_match_score: numOrNull(minScore),
-    work_type: [...(onsite ? (["on-site"] as const) : []), ...(hybrid ? (["hybrid"] as const) : [])],
-    max_pages: numOrNull(maxPages) ?? 1,
-  };
-
-  /** Rows appear chunk by chunk while the backend fetches jobs; the table stays sorted. */
-  const runStreamed = async (
-    start: (
-      onChunk: (jobs: JobRow[], p: SearchProgress, warnings?: string[]) => void,
-      signal: AbortSignal
-    ) => Promise<void>,
-    failure: string
-  ) => {
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    setLoading(true);
-    setStopped(false);
-    setError(null);
-    setWarnings([]);
-    setProgress(null);
-    setRows([]);
-    try {
-      await start((jobs, p, w) => {
-        if (w) setWarnings(w);
-        setProgress(p);
-        if (jobs.length) setRows((prev) => sortRows([...prev, ...jobs]));
-      }, ctrl.signal);
-    } catch (e) {
-      // Stopped by the user: not an error, and the jobs already shown stay.
-      if (ctrl.signal.aborted) setStopped(true);
-      else setError(e instanceof Error ? e.message : failure);
-    } finally {
-      if (abortRef.current === ctrl) abortRef.current = null;
-      setLoading(false);
-    }
-  };
-
-  const runSearch = () =>
-    runStreamed(async (onChunk, signal) => {
-      await api.ensureSession(signal);
-      await api.searchStream({ ...filters }, onChunk, signal);
-    }, "Search failed");
-
-  /** Closes the search request; the backend then stops fetching jobs from LinkedIn. */
-  const stopSearch = () => abortRef.current?.abort();
 
   const dropRows = (gone: (r: JobRow) => boolean) => {
     setRows((prev) => prev.filter((r) => !gone(r)));
