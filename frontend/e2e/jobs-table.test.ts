@@ -13,6 +13,7 @@ import { expect, test } from "./fixtures";
 // (scenarios 8, 14; FR-7, FR-11, FR-12, Assumption 7); Status is the progress stage.
 
 const HEADERS = [
+  "#",
   "Company",
   "Position",
   "Published",

@@ -480,3 +480,143 @@ def test_perf_pipeline_list_600_jobs(client: TestClient) -> None:
     stages = _stages(warm)
     assert stages["p000"] == "offer"  # rows 0, 300, 600, 900 -> STAGES[3]
     assert stages["p299"] == "interview"  # rows 299, 599, 899 -> STAGES[2]
+
+
+# ---------- status-date-row-numbers: status_changed_at ----------
+# docs/status-date-row-numbers/design.md (API Contract; scenarios 1, 9, 10; FM-1, FM-2, FM-3,
+# FM-12; invariants 24, 25)
+
+
+def test_example_list_date_is_the_row_that_gave_the_stage(client: TestClient) -> None:
+    # Given applied at 12-10 and screening at 12-14 for one job
+    _write_jobs({"d1": _record("d1")})
+    _record_status("d1", "applied", datetime(2026, 12, 10, 9, tzinfo=UTC))
+    _record_status("d1", "screening", datetime(2026, 12, 14, 10, tzinfo=UTC))
+    # When GET /pipeline and GET /pipeline/{id} are called
+    job = _listed(client)[0]
+    # Then stage and date belong to the screening row
+    assert job["progress_stage"] == "screening"
+    assert job["status_changed_at"] == "2026-12-14T10:00:00+00:00"
+    assert _get(client, "d1")["status_changed_at"] == "2026-12-14T10:00:00+00:00"
+
+
+def test_example_patch_returns_the_time_of_the_write(client: TestClient) -> None:
+    _search(client)
+    before = datetime.now(UTC)
+    body = _patch(client, "1001", {"progress_stage": "applied"})
+    after = datetime.now(UTC)
+    written = datetime.fromisoformat(body["status_changed_at"])
+    assert before <= written <= after
+    assert _get(client, "1001")["status_changed_at"] == body["status_changed_at"]
+
+
+def test_edge_job_without_applications_row_has_null_date(client: TestClient) -> None:
+    _write_jobs({"j1": _record("j1", progress_stage="withdrawn")})
+    job = _listed(client)[0]
+    assert job["progress_stage"] == "withdrawn"
+    assert "status_changed_at" in job
+    assert job["status_changed_at"] is None
+
+
+def test_api_stage_and_date_from_the_same_row_out_of_order(client: TestClient) -> None:
+    """Scenario 18: screening dated 12-14, then applied (inserted later) dated 12-10."""
+    _write_jobs({"d1": _record("d1")})
+    _record_status("d1", "screening", datetime(2026, 12, 14, tzinfo=UTC))
+    _record_status("d1", "applied", datetime(2026, 12, 10, tzinfo=UTC))
+    job = _listed(client)[0]
+    assert job["progress_stage"] == "screening"
+    assert job["status_changed_at"] == "2026-12-14T00:00:00+00:00"
+
+
+def test_api_json_only_stage_date_is_ignored(client: TestClient) -> None:
+    """Scenario 19: JSON record with progress_stage applied and a status_changed_at key, no row."""
+    _write_jobs(
+        {
+            "j1": _record(
+                "j1", progress_stage="applied", status_changed_at="2020-01-01T00:00:00+00:00"
+            )
+        }
+    )
+    resp = client.get(PIPELINE)
+    assert resp.status_code == 200
+    assert [j["job_id"] for j in resp.json()] == ["j1"]
+    assert resp.json()[0]["status_changed_at"] is None
+    assert _get(client, "j1")["status_changed_at"] is None
+
+
+def test_api_re_set_stage_moves_the_date(client: TestClient) -> None:
+    """Scenario 17: PATCH applied, screening, applied again."""
+    _search(client)
+    first = _patch(client, "1001", {"progress_stage": "applied"})
+    second = _patch(client, "1001", {"progress_stage": "screening"})
+    third = _patch(client, "1001", {"progress_stage": "applied"})
+    d2 = datetime.fromisoformat(second["status_changed_at"])
+    d3 = datetime.fromisoformat(third["status_changed_at"])
+    assert datetime.fromisoformat(first["status_changed_at"]) <= d2 < d3
+    listed = _listed(client)[0]
+    assert listed["progress_stage"] == "applied"
+    assert listed["status_changed_at"] == third["status_changed_at"]
+
+
+def _seed_500() -> None:
+    _write_jobs({f"p{i:03d}": _record(f"p{i:03d}") for i in range(500)})
+    SqliteStore(_db())
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    rows = [
+        (
+            f"p{n % 500:03d}",
+            "Co",
+            "Pos",
+            STAGES[n // 500],
+            (base + timedelta(seconds=n)).isoformat(),
+        )
+        for n in range(1000)
+    ]
+    with closing(sqlite3.connect(_db())) as conn, conn:
+        conn.executemany(
+            "INSERT INTO applications"
+            "(position_id, company, position_name, status, status_changed_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+
+
+def test_perf_pipeline_list_500_jobs_with_dates(client: TestClient) -> None:
+    """Performance SLA: 500 staged jobs, 20 calls, p95 < 300 ms."""
+    _seed_500()
+    warm = _listed(client)
+
+    timings: list[float] = []
+    for _ in range(20):
+        start = time.perf_counter()
+        resp = client.get(PIPELINE)
+        timings.append(time.perf_counter() - start)
+        assert resp.status_code == 200
+    p95 = sorted(timings)[18]
+    assert p95 < 0.3, f"p95 {p95 * 1000:.0f} ms"
+    assert len(warm) == 500
+    assert all(j["status_changed_at"] is not None for j in warm)
+
+
+def test_risk_fm12_fixed_number_of_queries(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FM-12: 500 staged jobs; SQLite is read a fixed number of times, not once per job."""
+    _seed_500()
+    calls = {"stages": 0, "dates": 0}
+    stages_fn = SqliteStore.latest_stages
+    dates_fn = SqliteStore.latest_status_dates
+
+    async def count_stages(self: SqliteStore) -> dict[str, str]:
+        calls["stages"] += 1
+        return await stages_fn(self)
+
+    async def count_dates(self: SqliteStore) -> dict[str, str]:
+        calls["dates"] += 1
+        return await dates_fn(self)
+
+    monkeypatch.setattr(SqliteStore, "latest_stages", count_stages)
+    monkeypatch.setattr(SqliteStore, "latest_status_dates", count_dates)
+    assert client.get(PIPELINE).status_code == 200
+    assert calls["stages"] <= 1
+    assert calls["dates"] <= 1

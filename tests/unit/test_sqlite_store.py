@@ -463,3 +463,60 @@ async def test_perf_latest_stages_5000_rows(store: SqliteStore, db_path: Path) -
     assert len(warm) == 2000
     assert warm["p0"] == "interview"  # rows 0, 2000, 4000
     assert warm["p1999"] == "screening"  # rows 1999, 3999
+
+
+# ---------- status-date-row-numbers: latest_status_dates() ----------
+# docs/status-date-row-numbers/design.md (Data Model; scenarios 17, 18, 24, 25; FM-1, FM-3)
+
+
+async def test_example_latest_status_dates_empty_without_rows(store: SqliteStore) -> None:
+    assert await store.latest_status_dates() == {}
+
+
+async def test_example_latest_status_dates_is_the_date_of_the_latest_row(
+    store: SqliteStore,
+) -> None:
+    # Given applied (12-10) and screening (12-14) for 1001, and one row for 1002
+    await store.record_status(
+        "1001", "Acme", "Eng", "applied", datetime(2026, 12, 10, 9, tzinfo=UTC)
+    )
+    await store.record_status(
+        "1001", "Acme", "Eng", "screening", datetime(2026, 12, 14, 10, tzinfo=UTC)
+    )
+    await store.record_status(
+        "1002", "Tech", "Eng", "applied", datetime(2026, 12, 11, 8, tzinfo=UTC)
+    )
+    # Then each position maps to the stored text of its latest row
+    assert await store.latest_status_dates() == {
+        "1001": "2026-12-14T10:00:00+00:00",
+        "1002": "2026-12-11T08:00:00+00:00",
+    }
+
+
+async def test_edge_latest_status_dates_tie_goes_to_the_later_rowid(store: SqliteStore) -> None:
+    t = datetime(2026, 12, 14, 10, tzinfo=UTC)
+    await store.record_status("1001", "Acme", "Eng", "applied", t)
+    await store.record_status("1001", "Acme", "Eng", "screening", t)
+    assert await store.latest_stages() == {"1001": "screening"}
+    assert await store.latest_status_dates() == {"1001": t.isoformat()}
+
+
+async def test_risk_fm1_stage_and_date_come_from_the_same_row(store: SqliteStore) -> None:
+    """FM-1: screening on 12-14, then applied (inserted later) dated 12-10 for one position."""
+    await store.record_status(
+        "1001", "Acme", "Eng", "screening", datetime(2026, 12, 14, tzinfo=UTC)
+    )
+    await store.record_status("1001", "Acme", "Eng", "applied", datetime(2026, 12, 10, tzinfo=UTC))
+    assert await store.latest_stages() == {"1001": "screening"}
+    assert await store.latest_status_dates() == {"1001": "2026-12-14T00:00:00+00:00"}
+
+
+async def test_risk_fm3_re_set_stage_moves_the_date_to_the_third_write(
+    store: SqliteStore,
+) -> None:
+    """FM-3: applied, screening, applied again: the latest row is applied with the third time."""
+    await store.record_status("1001", "Acme", "Eng", "applied", datetime(2026, 12, 1, tzinfo=UTC))
+    await store.record_status("1001", "Acme", "Eng", "screening", datetime(2026, 12, 2, tzinfo=UTC))
+    await store.record_status("1001", "Acme", "Eng", "applied", datetime(2026, 12, 3, tzinfo=UTC))
+    assert await store.latest_stages() == {"1001": "applied"}
+    assert await store.latest_status_dates() == {"1001": "2026-12-03T00:00:00+00:00"}

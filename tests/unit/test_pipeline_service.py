@@ -76,3 +76,33 @@ async def test_list_pipeline_is_every_job_with_a_stage(
         ("json", ProgressStage.WITHDRAWN),
         ("staged", ProgressStage.SCREENING),
     ]
+
+
+async def test_example_list_pipeline_sets_the_date_from_applications(
+    svc: PipelineService, store: InMemoryJobStore, applications: SqliteStore
+) -> None:
+    await store.upsert_pipeline(PipelineJob(job_id="staged", position="C"))
+    await svc.update("staged", progress_stage=ProgressStage.SCREENING)
+    dates = await applications.latest_status_dates()
+    listed = await svc.list_pipeline()
+    assert [j.status_changed_at for j in listed] == [dates["staged"]]
+    assert listed[0].status_changed_at is not None
+
+
+async def test_risk_fm2_json_only_stage_has_a_null_date(
+    svc: PipelineService, store: InMemoryJobStore
+) -> None:
+    """FM-2: a JSON-only stage carrying a stale status_changed_at, no applications row."""
+    await store.upsert_pipeline(
+        PipelineJob(
+            job_id="json",
+            position="B",
+            progress_stage=ProgressStage.APPLIED,
+            status_changed_at="2020-01-01T00:00:00+00:00",
+        )
+    )
+    listed = await svc.list_pipeline()
+    assert [(j.job_id, j.progress_stage) for j in listed] == [("json", ProgressStage.APPLIED)]
+    assert listed[0].status_changed_at is None
+    details = await svc.get_details("json")
+    assert details.status_changed_at is None

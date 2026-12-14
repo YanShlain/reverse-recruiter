@@ -140,3 +140,24 @@ def test_risk_fm10_unrejected_job_returns(client: TestClient) -> None:
     assert "1001" in rows
     assert rows["1001"]["progress_stage"] == "screening"
     assert _pipeline_stages(client) == {"1001": "screening"}
+
+
+def test_example_search_rows_carry_status_changed_at(client: TestClient) -> None:
+    """status-date-row-numbers API Contract: staged row has the date, unstaged row null."""
+    _rows(client, ALL_FIVE)
+    _set_stage(client, "1001", "screening")
+    expected = client.get("/api/v1/pipeline/1001").json()["status_changed_at"]
+    assert expected is not None
+    rows = _rows(client, {"keywords": "engineer"})
+    assert rows["1001"]["status_changed_at"] == expected
+    assert "status_changed_at" in rows["1003"]
+    assert rows["1003"]["status_changed_at"] is None
+    streamed = [
+        j
+        for e in _events(client, {"keywords": "engineer"})
+        if e["type"] == "chunk"
+        for j in e["jobs"]
+    ]
+    by_id = {j["job_id"]: j for j in streamed}
+    assert by_id["1001"]["status_changed_at"] == expected
+    assert by_id["1003"]["status_changed_at"] is None

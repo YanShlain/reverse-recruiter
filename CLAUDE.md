@@ -56,6 +56,10 @@ Design, workplan, failure modes, gate commands and the interview walkthrough: `d
 
 Design, workplan, failure modes, gate commands and the interview walkthrough: `docs/progress-status-column/` (`walkthrough.md`). Removes `LifecycleState` (and `POST /apply`, `POST /pipeline/confirm`, the Review queue, Skip, dimming) end to end; adds `ProgressStage.REJECTED` (the `applications` CHECK is rebuilt in place, rows kept). The Status column shows the latest `applications` stage (JSON `progress_stage` as fallback) as a button opening the details panel ("N/A" when none); Position becomes the LinkedIn link; the URL column goes; rejected positions never return in search results. Favicon `frontend/public/favicon.svg`. Tests are acceptance criteria; do not weaken them.
 
+## Job: status-date-row-numbers (in progress)
+
+Design, workplan and gate commands: `docs/status-date-row-numbers/`. Adds `status_changed_at` (latest `applications` row, same row as the stage; `SqliteStore.latest_status_dates()`) to pipeline and search rows; a Pipeline-only sortable "Date" column (`14 Dec 2026`, local time, "—" when null); Applied in normal text, Rejected bold `#495057`; a fixed `#` row-number column in both tables (index in the server array, unchanged by sort/filter). Tests are acceptance criteria; do not weaken them.
+
 ## Branching
 
 `dev` is the working branch; PRs target `dev`, not `main` (`main` only holds an unrelated initial commit).

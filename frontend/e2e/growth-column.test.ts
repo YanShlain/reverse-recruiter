@@ -34,7 +34,7 @@ const columnKeys = (page: Page) =>
     .evaluateAll((ths) =>
       ths
         .map((th) => th.getAttribute("data-testid") || "")
-        .filter((id) => id.startsWith("col-"))
+        .filter((id) => id.startsWith("col-") && id !== "col-row_number")
         .map((id) => id.slice(4))
     );
 

@@ -23,8 +23,8 @@ test("Employees column shows the LinkedIn count; Company size and Salary are gon
   await expect(page.getByTestId("col-company_size")).toHaveCount(0);
   await expect(page.getByTestId("col-salary")).toHaveCount(0);
   const row = table(page).locator("tbody tr").nth(0);
-  // No checkbox column any more (progress-status-column Assumption 7): cells match the headers.
-  await expect(row.locator("td").nth(cols.indexOf("Employees"))).toHaveText("73");
+  // The fixed "#" cell comes first (status-date-row-numbers FR-6), hence + 1.
+  await expect(row.locator("td").nth(cols.indexOf("Employees") + 1)).toHaveText("73");
 });
 
 test("Employees sorts numerically", async ({ page }) => {
@@ -43,7 +43,7 @@ test("dragging a header reorders the columns, remembers it, and Reset restores i
   const after = await headers(page);
   expect(after[0]).toBe("Score");
   // Cells follow their header (no checkbox column before them).
-  const firstCell = table(page).locator("tbody tr").nth(0).locator("td").nth(0);
+  const firstCell = table(page).locator("tbody tr").nth(0).locator("td").nth(1);
   await expect(firstCell).toHaveText(/^\d+\.\d$/);
 
   await page.reload();
