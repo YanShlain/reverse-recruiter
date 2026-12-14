@@ -192,9 +192,11 @@ class SearchService:
                 # Latest stage wins over the JSON one; read per chunk so a rejection made
                 # while the search runs still applies. Rejected positions never come back.
                 stages = await self._store.latest_stages()
+                dates = await self._store.latest_status_dates()
                 for j in merged:
                     if j.job_id in stages:
                         j.progress_stage = ProgressStage(stages[j.job_id])
+                    j.status_changed_at = dates.get(j.job_id)
                 merged = [j for j in merged if j.progress_stage != ProgressStage.REJECTED]
                 yield SearchChunk(jobs=merged, processed=min(start + chunk_size, total), total=total)
         except McpClientError as e:

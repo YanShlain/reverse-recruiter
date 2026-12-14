@@ -25,6 +25,8 @@ class ISearchStore(Protocol):
 
     async def latest_stages(self) -> dict[str, str]: ...
 
+    async def latest_status_dates(self) -> dict[str, str]: ...
+
 
 class IApplicationStore(Protocol):
     async def record_status(

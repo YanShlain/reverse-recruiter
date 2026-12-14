@@ -37,6 +37,7 @@ class JobRow(BaseModel):
     salary: str | None = None
     url: str
     progress_stage: str | None = None
+    status_changed_at: str | None = None
     already_applied: bool | None = None
     top_applicant: bool | None = None
 

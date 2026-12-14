@@ -57,6 +57,8 @@ class Job(_CompanySizeMixin):
     top_applicant: bool | None = None
     match_score: float | None = None
     progress_stage: ProgressStage | None = None
+    # Date of the latest applications row (ISO with offset); set from the DB, not stored JSON.
+    status_changed_at: str | None = None
 
 
 class PipelineJob(_CompanySizeMixin):
@@ -76,6 +78,7 @@ class PipelineJob(_CompanySizeMixin):
     top_applicant: bool | None = None
     match_score: float | None = None
     progress_stage: ProgressStage | None = None
+    status_changed_at: str | None = None
     submitted_at: datetime | None = None
     interviews: list[InterviewEvent] = Field(default_factory=list)
     last_search_run_id: str | None = None

@@ -37,6 +37,7 @@ def _to_row(job: Job) -> JobRow:
         salary=job.salary or "—",
         url=job.url,
         progress_stage=job.progress_stage.value if job.progress_stage else None,
+        status_changed_at=job.status_changed_at,
         already_applied=job.already_applied,
         top_applicant=job.top_applicant,
     )
