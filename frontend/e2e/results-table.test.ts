@@ -3,9 +3,10 @@ import { expect, test } from "./fixtures";
 
 const table = (page: Page) => page.getByTestId("results-table");
 // The first header row only: the second one holds the column filters.
+// The fixed "#" header (status-date-row-numbers FR-6) is skipped: it is not a data column.
 const headers = (page: Page) =>
   table(page).locator("thead tr").first().locator("th").evaluateAll((ths) =>
-    ths.map((th) => (th.textContent || "").replace(/[▲▼↕]/g, "").trim()).filter(Boolean)
+    ths.map((th) => (th.textContent || "").replace(/[▲▼↕]/g, "").trim()).filter((t) => t && t !== "#")
   );
 
 test.beforeEach(async ({ page }) => {

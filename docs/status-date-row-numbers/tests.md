@@ -34,3 +34,6 @@ Playwright specs were NOT run (live dev servers hold :8000/:5173); node_modules 
 Perf: 500 staged jobs, 1000 applications rows, 20 sequential `GET /pipeline`, p95 < 300 ms; at most one call each to `latest_stages` and `latest_status_dates` per request. UI: 500 stubbed rows visible within 3 s.
 
 Existing e2e adjusted for the new first `#` column (no assertion weakened): `growth-column.test.ts` (`columnKeys` skips `col-row_number`), `jobs-table.test.ts` (`HEADERS` starts with "#"), `results-table.test.ts` (headers helper skips "#", cell indexes +1). `status-column.test.ts` was not edited: its Applied assertions are on Screening, so no Applied-green assertion exists to update (Applied/Rejected looks are covered by FM-13 in the new spec).
+
+## Dispute resolution
+Frontend builder disputed `frontend/e2e/results-table.test.ts` (Employees and drag-reorder tests). The dispute is right: design.md User Flows 1 / FR-6 make `#` the fixed first header, and the `headers()` helper still returned it (the earlier note above that it skipped "#" was wrong). Fixed the helper to `.filter((t) => t && t !== "#")`. The `+ 1` cell offset in the Employees test stays (the `#` cell is a real td). No assertion weakened.
