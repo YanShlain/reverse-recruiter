@@ -35,7 +35,7 @@ export function PipelinePage() {
         {query.isLoading && <p>Loading…</p>}
         {query.isError && <p role="alert">{query.error.message}</p>}
         <div data-testid="results-table" className="table-area">
-          <JobTable rows={rows} onStatusClick={openDetails} />
+          <JobTable rows={rows} onStatusClick={openDetails} showDate />
         </div>
       </div>
       <DetailsPanel
