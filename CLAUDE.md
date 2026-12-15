@@ -19,7 +19,7 @@ ReverseRecruiter is a personal, single-user local tool: search LinkedIn jobs (vi
 | Persisted data | `backend/infrastructure/json/`: `DATA_DIR/pipeline_jobs.json`; `backend/infrastructure/sqlite/store.py`: `DATA_DIR/reverse_recruiter.db` (`positions`, `applications`, `excluded_companies`, `excluded_positions`, `last_search`) (git-ignored `data/`) |
 | Env vars / defaults | `backend/config.py` |
 | UI pages | `frontend/src/pages/SearchPage.tsx` (search form filled from the last search, X exclusions, Status button opens the details panel; on return it resyncs stages from `GET /pipeline` and drops rows set to `rejected`), `PipelinePage.tsx` (one table of staged jobs); search form, results and the running search are kept in `frontend/src/state/SearchContext.tsx` (`SearchProvider` in `App.tsx`) |
-| Status column look | `JobTable.tsx` `stageLabel` (capitalized: "Screening"; "N/A" when none) and `index.css` `.status-stage` (bold green) / `.status-na` (bold grey) / `.status-applied` (plain, inherited color) / `.status-rejected` (bold `#495057`). `#` row-number column (fixed first, both tables) and Pipeline-only "Date" column (`formatStatusDate`, `showDate` prop) are in `JobTable.tsx` |
+| Status column look | `JobTable.tsx` `stageLabel` (capitalized: "Screening"; "N/A" when none) and `index.css` `.status-stage` (bold green) / `.status-na` (regular grey) / `.status-applied` (bold dark green `#155724`) / `.status-rejected` (bold `#495057`; dark red `#8b0000` on Pipeline only via `.pipeline-page`). The Top applicant tag is `.badge.badge-top-applicant` (light green `#d4edda`). `#` row-number column (fixed first, both tables) and Pipeline-only "Date" column (`formatStatusDate`, `showDate` prop) are in `JobTable.tsx` |
 | UI components | `frontend/src/components/JobTable.tsx`, `DetailsPanel.tsx` (progress stage, interviews); routes `/` and `/pipeline` in `App.tsx` |
 | Frontend → backend calls and types | `frontend/src/api/client.ts` (the only place that calls `fetch`) |
 | Opening a job on LinkedIn | the Position cell is a link (`target="_blank"`) in `frontend/src/components/JobTable.tsx`; there is no Apply flow |
@@ -93,7 +93,7 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # tsc -b && vite build (this is the type check; there is no lint script)
 npx playwright install chromium   # once
-npm test         # Playwright specs in frontend/e2e (starts its own mock-mode servers on :8000 and :5173)
+npm test         # Playwright specs in frontend/e2e (starts its own mock-mode servers on :8000 and :5173; set E2E_API_PORT / E2E_WEB_PORT to use other ports while dev servers run)
 ```
 
 Docker: `docker compose up --build` runs backend + frontend (mock mode by default). There is no linter/formatter configured for Python.

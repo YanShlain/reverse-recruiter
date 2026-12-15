@@ -29,7 +29,7 @@ export function PipelinePage() {
   };
 
   return (
-    <div className={selectedJob ? "page split with-details" : "page split"}>
+    <div className={selectedJob ? "page split with-details pipeline-page" : "page split pipeline-page"}>
       <div className="main-pane fill">
         <h1>Pipeline</h1>
         {query.isLoading && <p>Loading…</p>}

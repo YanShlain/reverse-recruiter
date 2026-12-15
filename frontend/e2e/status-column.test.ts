@@ -101,7 +101,7 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
-test("scenario 9 / FR-4: Status shows the stage capitalized as a bold green button; no stage is a bold grey N/A button", async ({
+test("scenario 9 / FR-4: Status shows the stage capitalized as a bold green button; no stage is a regular grey N/A button", async ({
   page,
 }) => {
   await searchStubbed(page, [
@@ -122,7 +122,7 @@ test("scenario 9 / FR-4: Status shows the stage capitalized as a bold green butt
   await expect(na).toHaveText("N/A");
   await expect(na).toHaveAccessibleName("N/A");
   await expect(na).toHaveClass(/\bstatus-na\b/);
-  await expect(na).toHaveCSS("font-weight", "700");
+  await expect(na).toHaveCSS("font-weight", "400");
   await expect(na).toHaveCSS("color", NA_COLOR);
 });
 

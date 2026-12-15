@@ -133,7 +133,7 @@ test("scenarios 2, 10 / FR-2: the Pipeline Date cell reads 14 Dec 2026, or an em
   expect(headers.indexOf("Date")).toBe(headers.indexOf("Status") + 1);
 });
 
-test("scenario 3 / FM-13: Applied is plain, Rejected bold dark grey, other stages bold green, N/A grey", async ({
+test("scenario 3 / FM-13: Applied bold dark green, Rejected bold dark red on Pipeline and dark grey on Search, other stages bold green, N/A regular grey", async ({
   page,
 }) => {
   const stages = ["applied", "rejected", "screening", "interview", "offer", "hired", "withdrawn"];
@@ -145,21 +145,33 @@ test("scenario 3 / FM-13: Applied is plain, Rejected bold dark grey, other stage
   );
   const status = (s: string) => rowWith(page, `sd-13${s}`).getByTestId("status-button");
   await expect(status("applied")).toHaveText("Applied");
-  await expect(status("applied")).toHaveCSS("font-weight", "400");
-  await expect(status("applied")).not.toHaveCSS("color", "rgb(25, 135, 84)");
+  await expect(status("applied")).toHaveCSS("font-weight", "700");
+  await expect(status("applied")).toHaveCSS("color", "rgb(21, 87, 36)");
   await expect(status("rejected")).toHaveText("Rejected");
   await expect(status("rejected")).toHaveCSS("font-weight", "700");
-  await expect(status("rejected")).toHaveCSS("color", "rgb(73, 80, 87)");
+  await expect(status("rejected")).toHaveCSS("color", "rgb(139, 0, 0)");
   for (const s of ["screening", "interview", "offer", "hired", "withdrawn"]) {
     await expect(status(s)).toHaveCSS("font-weight", "700");
     await expect(status(s)).toHaveCSS("color", "rgb(25, 135, 84)");
   }
   await page.goto("/");
-  await searchStubbed(page, [stubRow("sd-13na")]);
+  await searchStubbed(page, [
+    stubRow("sd-13na"),
+    stubRow("sd-13sapplied", { progress_stage: "applied" }),
+    stubRow("sd-13srejected", { progress_stage: "rejected" }),
+  ]);
   const na = rowWith(page, "sd-13na").getByTestId("status-button");
   await expect(na).toHaveText("N/A");
-  await expect(na).toHaveCSS("font-weight", "700");
+  await expect(na).toHaveCSS("font-weight", "400");
   await expect(na).toHaveCSS("color", "rgb(108, 117, 125)");
+  const searchApplied = rowWith(page, "sd-13sapplied").getByTestId("status-button");
+  await expect(searchApplied).toHaveText("Applied");
+  await expect(searchApplied).toHaveCSS("font-weight", "700");
+  await expect(searchApplied).toHaveCSS("color", "rgb(21, 87, 36)");
+  const searchRejected = rowWith(page, "sd-13srejected").getByTestId("status-button");
+  await expect(searchRejected).toHaveText("Rejected");
+  await expect(searchRejected).toHaveCSS("font-weight", "700");
+  await expect(searchRejected).toHaveCSS("color", "rgb(73, 80, 87)");
 });
 
 test("scenario 4: Pipeline numbers 1, 2, 3 in server order; scenario 12: empty has no number cells", async ({

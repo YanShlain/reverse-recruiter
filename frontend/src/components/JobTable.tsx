@@ -134,7 +134,7 @@ const COLUMNS: Column[] = [
           <>
             {" "}
             <span
-              className="badge"
+              className="badge badge-top-applicant"
               data-testid="top-applicant-tag"
               title="LinkedIn says you'd be a top applicant"
             >

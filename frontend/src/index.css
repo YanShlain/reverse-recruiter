@@ -131,6 +131,10 @@ button:disabled {
   border-radius: 3px;
 }
 
+.badge-top-applicant {
+  background: #d4edda;
+}
+
 .link-btn {
   border: none;
   background: none;
@@ -185,18 +189,23 @@ button:disabled {
 }
 
 .status-na {
-  font-weight: 700;
+  font-weight: 400;
   color: #6c757d;
 }
 
 .status-applied {
-  font-weight: 400;
-  color: inherit;
+  font-weight: 700;
+  color: #155724;
 }
 
 .status-rejected {
   font-weight: 700;
   color: #495057;
+}
+
+/* Pipeline page only: Rejected in dark red. */
+.pipeline-page .status-rejected {
+  color: #8b0000;
 }
 
 .status-stage {
