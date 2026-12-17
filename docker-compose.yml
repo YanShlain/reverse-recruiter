@@ -1,33 +1,58 @@
-# The LinkedIn MCP server runs on the host, not in Docker: the old
-# stickerdaniel/linkedin-mcp-server container can't start Chromium on a Windows
-# bind mount, and the host server uses your logged-in LinkedIn browser profile.
+# Starts the whole app: LinkedIn MCP server, backend and frontend.
 #
-# The backend container reaches it through host.docker.internal. The server
-# only accepts non-loopback connections with a bearer token, so start it with a
-# token file (one random string of 32+ characters):
+#   docker compose up --build                  # real LinkedIn data
+#   MOCK_MCP=true docker compose up --build    # mock data
 #
-#   uvx mcp-server-linkedin@4.31.0 --transport streamable-http --host 0.0.0.0 \
-#       --port 3001 --path /mcp --http-token-file ~/.linkedin-mcp/http-token
+# Sign in to LinkedIn once (and again when the session expires). Stop the MCP
+# server first, since both use the same browser profile:
 #
-# and pass the same token to compose:
-#
-#   MOCK_MCP=false MCP_TOKEN=<token> docker compose up --build
+#   docker compose stop linkedin-mcp
+#   docker compose run --rm --service-ports linkedin-login   # open the printed URL
+#   docker compose start linkedin-mcp
+x-linkedin-mcp: &linkedin-mcp
+  image: stickerdaniel/linkedin-mcp-server:4.31.0
+  # A named volume: the server chmods this directory, which fails on a Windows bind mount.
+  volumes:
+    - linkedin-mcp-data:/home/pwuser/.linkedin-mcp
+
 services:
+  linkedin-mcp:
+    <<: *linkedin-mcp
+    command: ["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "3001", "--path", "/mcp"]
+    environment:
+      # Not published to the host; only the backend talks to it. Must be 32+ characters.
+      LINKEDIN_MCP_HTTP_TOKEN: ${MCP_TOKEN:-compose-internal-linkedin-mcp-token}
+      # The server rejects unknown Host headers (HTTP 421); allow the compose service name.
+      FASTMCP_HTTP_ALLOWED_HOSTS: '["linkedin-mcp", "linkedin-mcp:3001"]'
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3001), 3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  linkedin-login:
+    <<: *linkedin-mcp
+    profiles: ["login"]
+    command: ["--login", "--login-viewer"]
+    ports:
+      - "127.0.0.1:6080:6080"
+
   backend:
     build: .
     ports:
       - "8000:8000"
     volumes:
       - ./data:/app/data
-    extra_hosts:
-      # Docker Desktop defines host.docker.internal; this makes it work on Linux too.
-      - "host.docker.internal:host-gateway"
     environment:
       DATA_DIR: /app/data
-      MCP_BASE_URL: ${MCP_BASE_URL:-http://host.docker.internal:3001/mcp}
-      MCP_TOKEN: ${MCP_TOKEN:-}
-      MOCK_MCP: ${MOCK_MCP:-true}
+      MCP_BASE_URL: http://linkedin-mcp:3001/mcp
+      MCP_TOKEN: ${MCP_TOKEN:-compose-internal-linkedin-mcp-token}
+      MOCK_MCP: ${MOCK_MCP:-false}
       LOG_LEVEL: info
+    depends_on:
+      linkedin-mcp:
+        condition: service_healthy
 
   frontend:
     build:
@@ -40,3 +65,7 @@ services:
     depends_on:
       backend:
         condition: service_started
+
+volumes:
+  linkedin-mcp-data:
+    name: linkedin-mcp-data

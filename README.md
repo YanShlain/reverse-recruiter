@@ -91,28 +91,25 @@ The default `MCP_BASE_URL` is `http://127.0.0.1:3001/mcp`.
 
 The MCP server drives one browser and handles one tool call at a time, so job details can't be fetched in parallel. A first search takes one to three minutes per page of about 25 jobs, so the default of 3 pages can take several minutes; the UI shows results in chunks as they arrive. Later searches are much faster: the profile is cached for 30 minutes, and job details already stored from an earlier search are reused instead of loaded again.
 
-## Docker Compose (backend + frontend)
+## Docker Compose
 
-`docker-compose.yml` starts **backend** and **frontend**. The backend container reaches the host MCP server at `http://host.docker.internal:3001/mcp`.
-
-**Mock mode (default, no live LinkedIn):**
+`docker-compose.yml` starts everything: the **LinkedIn MCP server**, the **backend** and the **frontend**.
 
 ```bash
 docker compose up --build
 ```
 
-**Live LinkedIn:** the MCP server rejects connections that don't come from loopback (HTTP 421) unless it listens on all interfaces with a bearer token. Put a random string of 32+ characters in a token file, then:
+Open http://localhost:5173. For mock data instead of LinkedIn, set `MOCK_MCP=true`.
+
+Sign in to LinkedIn once, and again when the session expires:
 
 ```bash
-uvx mcp-server-linkedin@4.31.0 --transport streamable-http --host 0.0.0.0 --port 3001 --path /mcp --http-token-file ~/.linkedin-mcp/http-token
-MOCK_MCP=false MCP_TOKEN=<token> docker compose up --build
+docker compose stop linkedin-mcp
+docker compose run --rm --service-ports linkedin-login   # open http://127.0.0.1:6080/login.html and sign in
+docker compose start linkedin-mcp
 ```
 
-| URL | Service |
-|-----|---------|
-| http://localhost:5173 | Frontend (browser → backend API only) |
-| http://localhost:8000/api/v1 | Backend REST API |
-| http://localhost:3001/mcp | MCP server on the host (backend only; not used by the UI) |
+The session is kept in the `linkedin-mcp-data` volume. The MCP port is not published; only the backend talks to it.
 
 ### Verify backend ↔ MCP
 
@@ -130,8 +127,8 @@ Every inbound REST call is logged by backend request middleware (`API request` /
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MOCK_MCP` | `true` in Compose | `false` → backend uses the real `McpLinkedInGateway` |
-| `MCP_BASE_URL` | `http://127.0.0.1:3001/mcp` (Compose: `http://host.docker.internal:3001/mcp`) | MCP endpoint |
+| `MOCK_MCP` | `false` | `false` → backend uses the real `McpLinkedInGateway` |
+| `MCP_BASE_URL` | `http://127.0.0.1:3001/mcp` (Compose: `http://linkedin-mcp:3001/mcp`) | MCP endpoint |
 | `MCP_TOKEN` | empty | Bearer token, needed when the MCP server listens on a non-loopback host |
 | `DATA_DIR` | `/app/data` | JSON persistence (`./data` volume) |
 | `LOG_LEVEL` | `info` | Backend log level |
