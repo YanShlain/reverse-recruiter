@@ -105,7 +105,7 @@ Sign in to LinkedIn once, and again when the session expires:
 
 ```bash
 docker compose stop linkedin-mcp
-docker compose run --rm --service-ports linkedin-login   # open http://127.0.0.1:6080/login.html and sign in
+docker compose run --rm --service-ports linkedin-login   # open the full link it prints, including #token=..., and sign in
 docker compose start linkedin-mcp
 ```
 
