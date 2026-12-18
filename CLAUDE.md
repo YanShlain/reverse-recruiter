@@ -96,11 +96,21 @@ npx playwright install chromium   # once
 npm test         # Playwright specs in frontend/e2e (starts its own mock-mode servers on :8000 and :5173; set E2E_API_PORT / E2E_WEB_PORT to use other ports while dev servers run)
 ```
 
-Docker: `docker compose up --build` runs backend + frontend (mock mode by default). There is no linter/formatter configured for Python.
+Docker: `docker compose up --build` runs the LinkedIn MCP server, backend and frontend, with live LinkedIn data by default (`MOCK_MCP=true` for mock data). There is no linter/formatter configured for Python.
 
 ## Live LinkedIn MCP
 
-The MCP server runs **on the host**, not in Docker:
+Under Docker Compose the MCP server is the `linkedin-mcp` service (port not published; the backend connects to `http://linkedin-mcp:3001/mcp`). Sign in with the full link printed by the login service, including `#token=...`:
+
+```powershell
+docker compose stop linkedin-mcp
+docker compose run --rm --service-ports linkedin-login
+docker compose start linkedin-mcp
+```
+
+Let the login exit on its own or with Ctrl+C; a force-removed container leaves `Singleton*` lock files in the `linkedin-mcp-data` volume.
+
+Without Docker, run the server on the host:
 
 ```powershell
 uvx mcp-server-linkedin@4.31.0 --login   # one-time, opens a browser
@@ -109,10 +119,10 @@ $env:MOCK_MCP="false"; uv run uvicorn backend.main:app --host 127.0.0.1 --port 8
 ```
 
 - Version ≥4.31 is required (older ones return no job IDs from LinkedIn's redesigned search).
-- The server rejects non-loopback Host headers (HTTP 421). For the Dockerized backend, run it with `--host 0.0.0.0 --http-token-file <file>` and pass `MCP_TOKEN` (the client sends it as a Bearer token).
+- The server rejects unknown Host headers (HTTP 421). Compose binds `0.0.0.0` with a bearer token (`MCP_TOKEN`) and allows the service name through `FASTMCP_HTTP_ALLOWED_HOSTS`.
 - LinkedIn's redesigned search drops the `location` parameter (`section_errors.search_results.error_type == "filters_dropped"`) and reads the place from the query words instead, as the MCP tool docs advise. `McpLinkedInGateway.search_jobs` therefore never sends `location`: it appends `in <location>` to the keywords on the first call, with no warning. Other dropped filters are still returned in `SearchHits.warnings` (shown in the UI). The UI's default location is `Central District, Israel`.
 - The server handles one tool call at a time (one shared browser), so parallelizing `get_job_details` gives no speedup. A first search takes 1–3 minutes per page (~25 jobs); there is no job cap, every job on `max_pages` pages (default 3) is fetched. Results stream to the UI in chunks of 5 (NDJSON when the request sends `Accept: application/x-ndjson`; `SearchService.start` + `iter_chunks`, router `_stream`). The UI's Stop button aborts that request; Starlette sees the disconnect and cancels the stream, so no further job is fetched (a page load in progress is abandoned, jobs already fetched stay stored). Switching to the Pipeline page does not stop a running search: the search state lives in `SearchProvider` (`frontend/src/state/SearchContext.tsx`) above the routes, so results and a running search survive a tab switch; closing or reloading the app stops it. `tests/integration/test_search_stop.py` checks this on a real uvicorn server. Speed comes from caching: the profile is cached for 30 minutes, and job details already stored are reused (`SearchService._reusable`).
-- Verify with `GET /api/v1/ready` (`"mcp": true`) and `POST /api/v1/session/ensure`.
+- Verify with `POST /api/v1/session/ensure`. `GET /api/v1/ready` reports `"mcp": true` even when the server answers 421, so it only shows the server is reachable.
 - On Windows, killing the uvicorn reloader can leave an orphaned worker still serving :8000 with old code/settings. If behavior looks stale, check which process and folder owns the port.
 
 Env vars: `MOCK_MCP`, `MCP_BASE_URL` (default `http://127.0.0.1:3001/mcp`), `MCP_TOKEN`, `DATA_DIR`, `LOG_LEVEL`, `FAST_GROWING_THRESHOLD_PCT` (default 30; `backend/config.py`).
